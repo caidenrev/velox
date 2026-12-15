@@ -17,6 +17,7 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VeloxPaths {
     pub root: PathBuf,
+    pub www_dir: PathBuf,
     pub bin_php: PathBuf,
     pub bin_mariadb: PathBuf,
     pub data_mariadb: PathBuf,
@@ -35,6 +36,7 @@ impl VeloxPaths {
         };
 
         Self {
+            www_dir: root.join("www"),
             bin_php: root.join("bin").join("php").join("current"),
             bin_mariadb: root.join("bin").join("mariadb").join("current"),
             data_mariadb: root.join("data").join("mariadb"),
@@ -51,6 +53,7 @@ impl VeloxPaths {
         let bin_mariadb_parent = self.bin_mariadb.parent().unwrap_or(&self.root);
         for dir in [
             self.root.as_path(),
+            self.www_dir.as_path(),
             bin_php_parent,
             bin_mariadb_parent,
             self.data_mariadb.as_path(),
@@ -62,8 +65,72 @@ impl VeloxPaths {
             fs::create_dir_all(dir)?;
         }
         fs::create_dir_all(self.certs_dir.join("sites"))?;
+        seed_default_www_welcome(&self.www_dir)?;
         Ok(())
     }
+}
+
+fn seed_default_www_welcome(www_dir: &Path) -> Result<(), EngineError> {
+    let index_php = www_dir.join("index.php");
+    let index_html = www_dir.join("index.html");
+    if index_php.exists() || index_html.exists() {
+        return Ok(());
+    }
+    let has_any_entry = fs::read_dir(www_dir)?
+        .next()
+        .transpose()?
+        .is_some();
+    if has_any_entry {
+        return Ok(());
+    }
+
+    let welcome = r#"<?php
+$dirs = array_filter(glob(__DIR__ . '/*'), 'is_dir');
+?>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Velox Localhost</title>
+  <style>
+    body { margin: 0; font-family: Inter, -apple-system, Segoe UI, sans-serif; background: #F3F4F2; color: #141517; padding: 48px 24px; }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    .hero { background: #16171A; color: #FFF; border-radius: 22px; padding: 28px 32px; }
+    .pill { display: inline-block; background: #1A3828; color: #4ADE80; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    h1 { margin: 14px 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+    p { margin: 0; color: rgba(255,255,255,0.68); font-size: 14px; }
+    .card { margin-top: 18px; background: #FFF; border-radius: 22px; padding: 24px 28px; border: 1px solid rgba(0,0,0,0.05); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-top: 14px; }
+    a.proj { display: block; padding: 14px 16px; border-radius: 14px; background: #F7F8F6; color: #141517; text-decoration: none; font-weight: 600; border: 1px solid rgba(0,0,0,0.05); }
+    a.proj:hover { background: #E9EBEA; }
+    code { background: rgba(0,0,0,0.06); padding: 2px 6px; border-radius: 6px; font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <span class="pill">● Velox Web Server Aktif</span>
+      <h1>Localhost Siap Dipakai</h1>
+      <p>PHP <?= htmlspecialchars(PHP_VERSION) ?> · Root folder: <?= htmlspecialchars(__DIR__) ?></p>
+    </div>
+    <div class="card">
+      <strong>Daftar Folder Project di <code>www/</code></strong>
+      <?php if (empty($dirs)): ?>
+        <p style="color:#6B7077;margin-top:10px;">Belum ada folder project. Klik tombol <b>Explorer (www)</b> di Velox untuk menaruh folder PHP / Laravel kamu.</p>
+      <?php else: ?>
+        <div class="grid">
+          <?php foreach ($dirs as $d): $name = basename($d); ?>
+            <a class="proj" href="/<?= rawurlencode($name) ?>/">📁 <?= htmlspecialchars($name) ?></a>
+          <?php endforeach; ?>
+        </div>
+      <?php endif; ?>
+    </div>
+  </div>
+</body>
+</html>
+"#;
+    fs::write(index_php, welcome.as_bytes())?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +223,7 @@ mod tests {
         );
         portable.ensure_dirs().unwrap();
         assert!(portable.certs_dir.join("sites").is_dir());
+        assert!(portable.www_dir.join("index.php").is_file());
     }
 
     #[test]

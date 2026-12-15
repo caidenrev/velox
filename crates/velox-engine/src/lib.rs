@@ -1,10 +1,12 @@
 pub mod config;
 pub mod error;
+pub mod fastcgi;
 pub mod ipc;
 pub mod log_hub;
 pub mod port_doctor;
 pub mod runtimes;
 pub mod supervisor;
+pub mod web_server;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
