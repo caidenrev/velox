@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use crate::config::{AppSettings, ThemeMode};
+use crate::desktop_actions::{
+    open_config_in_editor, open_velox_terminal, open_web_browser, open_www_explorer, ConfigTarget,
+};
 use crate::error::EngineError;
 use crate::log_hub::{LogEntry, ServiceId};
 use crate::port_doctor::{PortDoctor, PortStatus};
@@ -27,6 +30,10 @@ pub struct SessionInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineSnapshot {
     pub settings: AppSettings,
+    pub www_dir: PathBuf,
+    pub web_running: bool,
+    pub web_bound_port: Option<u16>,
+    pub daemon_pid: u32,
     pub php_installed: bool,
     pub mariadb_installed: bool,
     pub php_state: ServiceState,
@@ -35,6 +42,7 @@ pub struct EngineSnapshot {
     pub daemon_memory_bytes: u64,
     pub ports: Vec<PortStatus>,
     pub download_progress: Option<DownloadProgress>,
+    pub recent_logs: Vec<LogEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,9 +51,19 @@ pub enum IpcRequest {
     SetTheme(ThemeMode),
     StartCoreServices,
     StopAllServices,
+    StartWebServer,
+    StopWebServer,
+    StartMariaDb,
+    StopMariaDb,
     KillPortPid(u32),
     ShiftMariaDbPort,
+    ShiftHttpPort,
     InstallRuntime(RuntimeKind),
+    InstallAllRuntimes,
+    OpenWebBrowser,
+    OpenWwwFolder,
+    OpenTerminal,
+    OpenConfigFile(ConfigTarget),
     RecentLogs(Option<ServiceId>),
 }
 
@@ -152,9 +170,18 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         .unwrap_or_default();
     let ports = engine.watched_port_report().unwrap_or_default();
     let download_progress = engine.bootstrap_progress_rx.borrow().clone();
+    let mut recent_logs = engine.log_hub.recent(None);
+    if recent_logs.len() > 120 {
+        recent_logs = recent_logs.split_off(recent_logs.len() - 120);
+    }
+    let web_bound_port = engine.web_bound_port();
 
     EngineSnapshot {
         settings,
+        www_dir: engine.paths.www_dir.clone(),
+        web_running: web_bound_port.is_some(),
+        web_bound_port,
+        daemon_pid: std::process::id(),
         php_installed: engine.is_runtime_installed(RuntimeKind::Php),
         mariadb_installed: engine.is_runtime_installed(RuntimeKind::MariaDb),
         php_state: engine.service_state(&ServiceId::PhpFastCgi),
@@ -163,14 +190,20 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         daemon_memory_bytes: engine.daemon_memory_bytes(),
         ports,
         download_progress,
+        recent_logs,
     }
 }
 
 async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
+    let fallback_www = engine.paths.www_dir.clone();
     tokio::task::spawn_blocking(move || capture_snapshot(&engine))
         .await
         .unwrap_or_else(|_| EngineSnapshot {
             settings: AppSettings::default(),
+            www_dir: fallback_www,
+            web_running: false,
+            web_bound_port: None,
+            daemon_pid: std::process::id(),
             php_installed: false,
             mariadb_installed: false,
             php_state: ServiceState::Stopped,
@@ -179,6 +212,7 @@ async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
             daemon_memory_bytes: 0,
             ports: Vec::new(),
             download_progress: None,
+            recent_logs: Vec::new(),
         })
 }
 
@@ -225,6 +259,22 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
+        IpcRequest::StartWebServer => match engine.start_web_server().await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::StopWebServer => match engine.stop_web_server().await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::StartMariaDb => match engine.start_mariadb().await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::StopMariaDb => match engine.stop_mariadb().await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
         IpcRequest::KillPortPid(pid) => {
             let self_pid = std::process::id();
             let kill_res =
@@ -232,17 +282,21 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             match kill_res {
                 Ok(Ok(())) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
                 Ok(Err(e)) => IpcResponse::Error(e.to_string()),
-                Err(e) => IpcResponse::Error(format!("kill task panicked: {e}")),
+                Err(e) => IpcResponse::Error(format!("Gagal menghentikan proses: {e}")),
             }
         }
         IpcRequest::ShiftMariaDbPort => match engine.shift_mariadb_port().await {
             Ok(port) => IpcResponse::PortShifted(port),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
+        IpcRequest::ShiftHttpPort => match engine.shift_http_port().await {
+            Ok(port) => IpcResponse::PortShifted(port),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
         IpcRequest::InstallRuntime(kind) => {
             if engine.is_install_in_progress() {
                 return IpcResponse::Error(
-                    "Another runtime installation is already in progress".into(),
+                    "Proses instalasi runtime lain sedang berjalan, tunggu sebentar...".into(),
                 );
             }
             let eng = engine.clone();
@@ -250,6 +304,46 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 let _ = eng.install_runtime(kind).await;
             });
             IpcResponse::Ack
+        }
+        IpcRequest::InstallAllRuntimes => {
+            if engine.is_install_in_progress() {
+                return IpcResponse::Error(
+                    "Proses instalasi runtime sedang berjalan, tunggu sebentar...".into(),
+                );
+            }
+            let eng = engine.clone();
+            tokio::spawn(async move {
+                let _ = eng.install_all_missing_runtimes().await;
+            });
+            IpcResponse::Ack
+        }
+        IpcRequest::OpenWebBrowser => {
+            let port = engine
+                .web_bound_port()
+                .unwrap_or_else(|| engine.settings.read().map(|s| s.http_port).unwrap_or(80));
+            match open_web_browser(port) {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::OpenWwwFolder => match open_www_explorer(&engine.paths) {
+            Ok(()) => IpcResponse::Ack,
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::OpenTerminal => match open_velox_terminal(&engine.paths) {
+            Ok(()) => IpcResponse::Ack,
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::OpenConfigFile(target) => {
+            let maria_port = engine
+                .settings
+                .read()
+                .map(|s| s.mariadb_port)
+                .unwrap_or(3306);
+            match open_config_in_editor(&engine.paths, maria_port, target) {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
         }
         IpcRequest::RecentLogs(filter) => {
             IpcResponse::Logs(engine.log_hub.recent(filter.as_ref()))
@@ -297,7 +391,7 @@ impl IpcClient {
         reader.read_line(&mut resp_line).await?;
         if resp_line.is_empty() {
             return Err(EngineError::Ipc(
-                "daemon closed IPC connection without response".into(),
+                "Koneksi ke service Velox terputus".into(),
             ));
         }
 
@@ -335,6 +429,7 @@ mod tests {
 
         let snap = client.get_snapshot().await.unwrap();
         assert_eq!(snap.settings.mariadb_port, 3306);
+        assert!(!snap.recent_logs.is_empty());
 
         let updated = client
             .call(IpcRequest::SetTheme(ThemeMode::Dark))
