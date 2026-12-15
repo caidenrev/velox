@@ -5,12 +5,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+futures-util.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 windows-sys.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

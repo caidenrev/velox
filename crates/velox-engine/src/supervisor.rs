@@ -295,6 +295,10 @@ impl JobSupervisor {
             .map(|g| g.active.values().map(|m| m.pid).collect())
             .unwrap_or_default()
     }
+
+    pub fn push_log(&self, entry: LogEntry) {
+        self.log_hub.push(entry);
+    }
 }
 
 #[cfg(test)]

@@ -10,11 +10,13 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-thiserror = "2.0"
-tempfile = "3.14"
 sysinfo = "0.33"
+tempfile = "3.14"
+thiserror = "2.0"
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "net", "fs"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
@@ -24,3 +26,4 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
 ] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
