@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/velox-engine",
     "crates/velox-ui",
+    "crates/velox-app",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ sysinfo = "0.33"
 tempfile = "3.14"
 thiserror = "2.0"
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "net", "fs"] }
+tray-icon = "0.19"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -29,5 +31,6 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
