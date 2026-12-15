@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Corbel Supply Co.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+</head>
+<body class="m-0 p-0">
+  <div id="app" data-theme="light" data-view="dashboard" class="group/app relative min-h-screen bg-[#F3F4F2] font-['Inter',sans-serif] text-[#141517] antialiased transition-colors duration-200 data-[theme=dark]:bg-[#111214] data-[theme=dark]:text-[#F4F5F6]">
+
+    <!-- Left Floating Vertical Navigation Rail -->
+    <aside aria-label="Workspace navigation" class="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-row items-center gap-1.5 rounded-full bg-[#161719] px-2.5 py-2 shadow-[0_14px_36px_rgba(0,0,0,0.22)] ring-1 ring-white/[0.08] lg:bottom-auto lg:left-5 lg:top-[196px] lg:w-[52px] lg:translate-x-0 lg:flex-col lg:gap-2 lg:px-0 lg:py-2.5 group-data-[theme=dark]/app:bg-[#1B1C1F] group-data-[theme=dark]/app:ring-white/[0.08]">
+      <!-- Rail 1: Overview / Dashboard -->
+      <div class="group/tip relative">
+        <button type="button" data-rail-nav="dashboard" aria-label="Dashboard overview" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white text-[#141517] transition-colors">
+          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#161719] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 shadow-md ring-1 ring-white/10 transition-opacity lg:block lg:group-hover/tip:opacity-100">Overview</span>
+      </div>
+
+      <!-- Rail 2: Workspace -->
+      <div class="group/tip relative">
+        <button type="button" data-rail-nav="workspace" aria-label="Workspace" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white">
+          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <path d="M9 4v16" />
+            <path d="M15 4v10" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#161719] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 shadow-md ring-1 ring-white/10 transition-opacity lg:block lg:group-hover/tip:opacity-100">Workspace</span>
+      </div>
+
+      <!-- Rail 3: Catalog / Box -->
+      <div class="group/tip relative">
+        <button type="button" aria-label="Inventory" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white">
+          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+            <path d="m3.3 7 8.7 5 8.7-5" />
+            <path d="M12 22V12" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#161719] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 shadow-md ring-1 ring-white/10 transition-opacity lg:block lg:group-hover/tip:opacity-100">Inventory</span>
+      </div>
+
+      <!-- Rail 4: Customers / Team -->
+      <div class="group/tip relative">
+        <button type="button" aria-label="Team" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white">
+          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#161719] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 shadow-md ring-1 ring-white/10 transition-opacity lg:block lg:group-hover/tip:opacity-100">Team</span>
+      </div>
+
+      <!-- Rail 5: Automations / Settings -->
+      <div class="group/tip relative">
+        <button type="button" aria-label="Settings" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white">
+          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" x2="20" y1="9" y2="9" />
+            <line x1="4" x2="20" y1="15" y2="15" />
+            <circle cx="9" cy="9" r="2" fill="currentColor" />
+            <circle cx="15" cy="15" r="2" fill="currentColor" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#161719] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 shadow-md ring-1 ring-white/10 transition-opacity lg:block lg:group-hover/tip:opacity-100">Settings</span>
+      </div>
+
+      <div class="mx-0.5 h-5 w-px bg-white/12 lg:mx-0 lg:my-0.5 lg:h-px lg:w-6"></div>
+
+      <!-- Rail 6: Theme Toggle -->
+      <div class="group/tip relative">
+        <button id="theme-toggle" type="button" aria-label="Toggle theme" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-white/65 transition-colors hover:bg-white/10 hover:text-white">
+          <!-- Moon icon (shown in light mode) -->
+          <svg class="h-[17px] w-[17px] group-data-[theme=dark]/app:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+          <!-- Sun icon (shown in dark mode) -->
+          <svg class="hidden h-[17px] w-[17px] group-data-[theme=dark]/app:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2" /><path d="M12 20v2" />
+            <path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" />
+            <path d="M2 12h2" /><path d="M20 12h2" />
+            <path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
+          </svg>
+        </button>
+        <span class="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#161719] px-2.5 py-1 text-[12px] font-medium text-white opacity-0 shadow-md ring-1 ring-white/10 transition-opacity lg:block lg:group-hover/tip:opacity-100">Theme</span>
+      </div>
+    </aside>
+
+    <!-- Main Page Container (aligned with left gutter for floating rail) -->
+    <div class="mx-auto max-w-[1440px] px-4 pb-24 pt-5 sm:px-6 lg:pb-10 lg:pl-[92px] lg:pr-7">
+
+      <!-- Top Header -->
+      <header class="flex flex-wrap items-center justify-between gap-4">
+        <!-- Brand Logo -->
+        <a href="#dashboard" data-top-nav="dashboard" class="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.02em] text-[#141517] group-data-[theme=dark]/app:text-white">
+          <span class="flex h-[34px] w-[34px] items-center justify-center rounded-[10px] bg-[#141517] text-white transition-colors group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#141517]">
+            <svg class="h-[19px] w-[19px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15.5 7.5a5.5 5.5 0 1 0 0 9" />
+              <circle cx="15.5" cy="12" r="2" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span>Corbel Supply Co.</span>
+        </a>
+
+        <!-- Center Pill Navigation -->
+        <nav aria-label="Primary navigation" class="order-3 flex w-full items-center gap-0.5 overflow-x-auto rounded-full border border-black/[0.05] bg-white p-1 shadow-[0_1px_3px_rgba(0,0,0,0.035)] lg:order-2 lg:w-auto group-data-[theme=dark]/app:border-white/[0.07] group-data-[theme=dark]/app:bg-[#1B1C1F] group-data-[theme=dark]/app:shadow-none">
+          <button type="button" data-top-nav="dashboard" class="cursor-pointer whitespace-nowrap rounded-full bg-[#141517] px-4 py-1.5 text-[12.5px] font-medium text-white transition-colors group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#111214]">Dashboard</button>
+          <button type="button" class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-[#5C6068] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/60 group-data-[theme=dark]/app:hover:text-white">
+            <span>Orders</span>
+            <span class="rounded-full bg-[#F2F3F1] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-[#6B7077] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/70">14</span>
+          </button>
+          <button type="button" class="cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-[#5C6068] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/60 group-data-[theme=dark]/app:hover:text-white">Products</button>
+          <button type="button" class="cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-[#5C6068] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/60 group-data-[theme=dark]/app:hover:text-white">Customers</button>
+          <button type="button" class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-[#5C6068] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/60 group-data-[theme=dark]/app:hover:text-white">
+            <span>Messages</span>
+            <span class="rounded-full bg-[#F2F3F1] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-[#6B7077] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/70">3</span>
+            MK
+        </div>
+      </header>
+
+      <!-- =================================================================== -->
+      <!-- VIEW 1: DASHBOARD                                                   -->
+      <!-- =================================================================== -->
+        <!-- Title + Live Pill -->
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <h1 class="text-[30px] font-semibold leading-tight tracking-[-0.03em] text-[#141517] group-data-[theme=dark]/app:text-white">Dashboard</h1>
+          <div class="inline-flex items-center gap-2 rounded-full border border-black/[0.05] bg-white px-3.5 py-1.5 text-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#141517]">
+            <span class="font-semibold tabular-nums text-[#141517]">1,284</span>
+            <span class="text-[#7B8088]">live now</span>
+          </div>
+        </div>
+
+        <!-- Sub-controls Bar -->
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <!-- Channel Filter Pills -->
+          <div role="tablist" aria-label="Sales channel" class="inline-flex items-center gap-0.5 rounded-full bg-[#E7E9E6] p-1 text-[12px] font-medium group-data-[theme=dark]/app:bg-[#1B1C1F]">
+            <button type="button" data-dash-channel="overview" class="cursor-pointer rounded-full bg-white px-4 py-1.5 text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors group-data-[theme=dark]/app:bg-[#2B2D32] group-data-[theme=dark]/app:text-white">Overview</button>
+            <button type="button" data-dash-channel="online" class="cursor-pointer rounded-full px-4 py-1.5 text-[#62666D] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55 group-data-[theme=dark]/app:hover:text-white">Online</button>
+            <button type="button" data-dash-channel="instore" class="cursor-pointer rounded-full px-4 py-1.5 text-[#62666D] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55 group-data-[theme=dark]/app:hover:text-white">In store</button>
+          </div>
+
+          <!-- Date Context -->
+          <div class="inline-flex items-center gap-2 text-[12.5px] text-[#6B7077] group-data-[theme=dark]/app:text-white/55">
+            <svg class="h-4 w-4 text-[#8A8F98]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2.5" />
+              <path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" />
+            </svg>
+            <span>October 2026, month to date</span>
+          </div>
+
+          <!-- Right Actions -->
+          <div class="flex items-center gap-2.5">
+            <button type="button" data-top-nav="analytics" class="inline-flex cursor-pointer items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 py-2 text-[12.5px] font-medium text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.025)] transition-colors hover:bg-[#FAFBF9] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-[#1B1C1F] group-data-[theme=dark]/app:text-white group-data-[theme=dark]/app:hover:bg-[#23252A]">
+              <svg class="h-3.5 w-3.5 text-[#6B7077] group-data-[theme=dark]/app:text-white/70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3v18h18" />
+                <path d="m19 9-5 5-4-4-3 3" />
+              </svg>
+              <span>Full analytics</span>
+            </button>
+            <button type="button" class="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#141517] px-4 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-[#24262A] group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#111214] group-data-[theme=dark]/app:hover:bg-white/90">
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" x2="12" y1="15" y2="3" />
+              </svg>
+              <span>Export</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 KPI Cards Grid -->
+        <section aria-label="Key metrics" class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <!-- KPI 1: Active sales (Dark Featured Card) -->
+            <span class="h-2 w-2 rounded-full bg-[#22C55E]"></span>
+          <article class="flex min-h-[186px] flex-col justify-between rounded-[22px] border border-white/[0.06] bg-[#16171A] p-5 text-white shadow-[0_8px_24px_rgba(0,0,0,0.10)] group-data-[theme=dark]/app:bg-[#1B1D21]">
+      <main id="view-dashboard" class="mt-7 block">
+          </button>
+            <div class="flex items-center gap-1.5">
+          <button type="button" aria-label="Account profile MK" class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-black/[0.05] bg-white text-[12px] font-semibold tracking-tight text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.07] group-data-[theme=dark]/app:bg-[#1B1C1F] group-data-[theme=dark]/app:text-white">
+          </button>
+              <h2 class="text-[13px] font-medium text-white/75">Active sales</h2>
+            <span class="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-[#EF4444]"></span>
+            </svg>
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              <span class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/20 text-[10px] text-white/45" title="Gross sales across active orders">i</span>
+          </button>
+          <button type="button" data-top-nav="analytics" class="cursor-pointer whitespace-nowrap rounded-full px-4 py-1.5 text-[12.5px] font-medium text-[#5C6068] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/60 group-data-[theme=dark]/app:hover:text-white">Analytics</button>
+            </div>
+            <div class="mt-3 flex items-end justify-between gap-3">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+            <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button type="button" class="cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-[#5C6068] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/60 group-data-[theme=dark]/app:hover:text-white">Automations</button>
+              <div>
+        </nav>
+          <button type="button" aria-label="Notifications" class="relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-black/[0.05] bg-white text-[#4A4E55] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:border-white/[0.07] group-data-[theme=dark]/app:bg-[#1B1C1F] group-data-[theme=dark]/app:text-white/75 group-data-[theme=dark]/app:hover:text-white">
+                <p id="dash-kpi-sales" class="text-[32px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-white">$48,320</p>
+        <div class="order-2 flex items-center gap-2.5 lg:order-3">
+
+                <div class="mt-2.5 flex items-center gap-2 text-[11.5px]">
+                  <span class="inline-flex items-center gap-0.5 rounded-full bg-[#1A3828] px-2 py-0.5 font-medium text-[#4ADE80]">↑ 14.2%</span>
+
+                  <span class="text-white/45">vs last month</span>
+                </div>
+              </div>
+
+              <!-- Mini 5-bar chart -->
+
+              <svg class="h-12 w-[54px] shrink-0" viewBox="0 0 54 48" aria-hidden="true">
+
+                <rect x="2" y="28" width="7" height="20" rx="3" class="fill-white/18" />
+                <rect x="13" y="21" width="7" height="27" rx="3" class="fill-white/24" />
+
+                <rect x="24" y="25" width="7" height="23" rx="3" class="fill-white/28" />
+
+                <rect x="35" y="14" width="7" height="34" rx="3" class="fill-white/45" />
+                <rect x="46" y="4" width="7" height="44" rx="3" class="fill-white" />
+
+              </svg>
+            </div>
+            <div class="mt-4">
+              <button type="button" class="cursor-pointer text-[12px] font-medium text-white/50 transition-colors hover:text-white">See orders</button>
+
+            </div>
+          </article>
+
+
+          <!-- KPI 2: Revenue (White Card) -->
+          <article class="flex min-h-[186px] flex-col justify-between rounded-[22px] border border-black/[0.04] bg-white p-5 shadow-[0_2px_10px_rgba(0,0,0,0.025)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+
+            <div class="flex items-center gap-1.5">
+              <h2 class="text-[13px] font-medium text-[#6B7077] group-data-[theme=dark]/app:text-white/60">Revenue</h2>
+
+              <span class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-black/15 text-[10px] text-[#8A8F98] group-data-[theme=dark]/app:border-white/20 group-data-[theme=dark]/app:text-white/40" title="Net recognized revenue">i</span>
+            </div>
+
+            <div class="mt-3 flex items-end justify-between gap-2">
+
+              <div>
+                <p id="dash-kpi-rev" class="text-[32px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">$39,500</p>
+
+                <div class="mt-2.5 flex items-center gap-2 text-[11.5px]">
+
+                  <span class="inline-flex items-center gap-0.5 rounded-full bg-[#E7F6EC] px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 9.4%</span>
+
+                  <span class="text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">vs last month</span>
+
+                </div>
+
+              </div>
+
+              <!-- Smooth rising sparkline -->
+              <svg class="h-11 w-[74px] shrink-0 text-[#16171A] group-data-[theme=dark]/app:text-white" viewBox="0 0 76 44" fill="none" aria-hidden="true">
+                <path d="M3 36 C12 34, 15 26, 24 27 C33 28, 36 18, 46 19 C56 20, 60 11, 70 8" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+                <circle cx="70" cy="8" r="3" fill="currentColor" />
+              </svg>
+            </div>
+            <div class="mt-4">
+
+              <button type="button" data-top-nav="analytics" class="cursor-pointer text-[12px] font-medium text-[#7D828A] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/50 group-data-[theme=dark]/app:hover:text-white">See analytics</button>
+            </div>
+
+          </article>
+
+          <!-- KPI 3: Units sold (White Card + 77% Ring) -->
+          <article class="flex min-h-[186px] flex-col justify-between rounded-[22px] border border-black/[0.04] bg-white p-5 shadow-[0_2px_10px_rgba(0,0,0,0.025)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div class="flex items-center gap-1.5">
+
+              <h2 class="text-[13px] font-medium text-[#6B7077] group-data-[theme=dark]/app:text-white/60">Units sold</h2>
+
+              <span class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-black/15 text-[10px] text-[#8A8F98] group-data-[theme=dark]/app:border-white/20 group-data-[theme=dark]/app:text-white/40" title="Units shipped vs monthly target">i</span>
+            </div>
+
+            <div class="mt-3 flex items-end justify-between gap-2">
+              <div>
+                <p id="dash-kpi-units" class="text-[32px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">3,842</p>
+                <div class="mt-2.5 flex items-center gap-2 text-[11.5px]">
+          </article>
+        </section>
+
+                  <span class="inline-flex items-center gap-0.5 rounded-full bg-[#E7F6EC] px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 6.8%</span>
+                  <span class="text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">vs last month</span>
+
+                </div>
+              </div>
+              <!-- 77% Circular Progress Ring -->
+
+              <div class="relative flex h-[54px] w-[54px] shrink-0 items-center justify-center">
+                <svg class="h-full w-full" viewBox="0 0 56 56" aria-hidden="true">
+
+                  <circle cx="28" cy="28" r="22" fill="none" stroke-width="4.5" class="stroke-[#EAECE9] group-data-[theme=dark]/app:stroke-white/10" />
+                  <circle cx="28" cy="28" r="22" fill="none" stroke-width="4.5" stroke-dasharray="106.44 31.79" stroke-linecap="round" transform="rotate(-90 28 28)" class="stroke-[#16171A] group-data-[theme=dark]/app:stroke-white" />
+                </svg>
+
+
+        <!-- Bottom Two-Column Bento Grid -->
+                <span class="absolute text-[11px] font-semibold tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">77%</span>
+              </div>
+            </div>
+            <div class="mt-4">
+              <button type="button" class="cursor-pointer text-[12px] font-medium text-[#7D828A] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/50 group-data-[theme=dark]/app:hover:text-white">See products</button>
+            </div>
+          </article>
+
+          <!-- KPI 4: Conversion rate (Muted Sage-Stone Tinted Card) -->
+          <article class="flex min-h-[186px] flex-col justify-between rounded-[22px] border border-black/[0.04] bg-[#E3E5E1] p-5 group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#1D201E]">
+            <div class="flex items-center gap-1.5">
+              <h2 class="text-[13px] font-medium text-[#52565B] group-data-[theme=dark]/app:text-white/65">Conversion rate</h2>
+              <span class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-black/15 text-[10px] text-[#6B7077] group-data-[theme=dark]/app:border-white/20 group-data-[theme=dark]/app:text-white/40" title="Completed checkout sessions">i</span>
+            </div>
+            <div class="mt-3 flex items-end justify-between gap-2">
+              <div>
+                <p id="dash-kpi-conv" class="text-[32px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">4.8%</p>
+                <div class="mt-2.5 flex items-center gap-2 text-[11.5px]">
+                  <span class="inline-flex items-center gap-0.5 rounded-full bg-white/75 px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ +0.7 pp</span>
+                  <span class="text-[#6B7077] group-data-[theme=dark]/app:text-white/45">vs last month</span>
+                </div>
+              </div>
+              <!-- 11-bar compact frequency spectrum -->
+              <svg class="h-11 w-[62px] shrink-0" viewBox="0 0 62 44" aria-hidden="true">
+                <rect x="2" y="24" width="3" height="20" rx="1.5" class="fill-[#141517]/25 group-data-[theme=dark]/app:fill-white/25" />
+                <rect x="8" y="18" width="3" height="26" rx="1.5" class="fill-[#141517]/30 group-data-[theme=dark]/app:fill-white/30" />
+                <rect x="14" y="28" width="3" height="16" rx="1.5" class="fill-[#141517]/25 group-data-[theme=dark]/app:fill-white/25" />
+                <rect x="20" y="15" width="3" height="29" rx="1.5" class="fill-[#141517]/35 group-data-[theme=dark]/app:fill-white/35" />
+
+                <rect x="26" y="21" width="3" height="23" rx="1.5" class="fill-[#141517]/30 group-data-[theme=dark]/app:fill-white/30" />
+                <rect x="32" y="12" width="3" height="32" rx="1.5" class="fill-[#141517]/45 group-data-[theme=dark]/app:fill-white/45" />
+
+                <rect x="38" y="18" width="3" height="26" rx="1.5" class="fill-[#141517]/40 group-data-[theme=dark]/app:fill-white/40" />
+
+                <rect x="44" y="9" width="3" height="35" rx="1.5" class="fill-[#141517]/65 group-data-[theme=dark]/app:fill-white/65" />
+
+                <rect x="50" y="14" width="3" height="30" rx="1.5" class="fill-[#141517]/55 group-data-[theme=dark]/app:fill-white/55" />
+                <rect x="56" y="5" width="3" height="39" rx="1.5" class="fill-[#141517] group-data-[theme=dark]/app:fill-white" />
+
+              </svg>
+
+            </div>
+
+            <div class="mt-4">
+
+              <button type="button" class="cursor-pointer text-[12px] font-medium text-[#5B6066] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55 group-data-[theme=dark]/app:hover:text-white">See funnel</button>
+            </div>
+
+        <section class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <!-- Sales Performance Gauge Card (Dark) -->
+
+          <article class="flex min-h-[380px] flex-col justify-between rounded-[22px] border border-white/[0.06] bg-[#16171A] p-6 text-white shadow-[0_8px_24px_rgba(0,0,0,0.10)] lg:col-span-5 group-data-[theme=dark]/app:bg-[#1B1D21]">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+
+                <h2 class="text-[15px] font-medium text-white">Sales performance</h2>
+                <span class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/20 text-[10px] text-white/45" title="Composite monthly score out of 100">i</span>
+              </div>
+            </div>
+
+
+            <!-- Radial 240-deg Tick Gauge (86 / 100) -->
+
+            <div class="relative mx-auto my-2 flex w-full max-w-[270px] flex-col items-center justify-center">
+              <svg class="h-[205px] w-[260px]" viewBox="0 0 260 205" aria-label="Sales performance score 86 out of 100">
+
+                <!-- Background tick ring (240 deg: 150deg to 30deg) -->
+                <path d="M 55.52 171 A 86 86 0 1 1 204.48 171" fill="none" stroke-width="11" stroke-dasharray="2.5 6.8" class="stroke-white/18" />
+
+                <!-- Active 86% solid arc -->
+                <path d="M 55.52 171 A 86 86 0 1 1 215.83 122.60" fill="none" stroke-width="6.5" stroke-linecap="round" class="stroke-white/95" />
+
+                <!-- Glowing indicator dot at 86% -->
+                <circle cx="215.83" cy="122.60" r="12" class="fill-white/15" />
+
+                <circle cx="215.83" cy="122.60" r="5.5" class="fill-white" />
+              </svg>
+
+              <!-- Center Score Readout -->
+              <div class="pointer-events-none absolute top-[76px] flex flex-col items-center">
+
+                <div class="flex items-center gap-2">
+                  <span class="text-[46px] font-semibold leading-none tracking-[-0.04em] tabular-nums text-white">86</span>
+                  <span class="rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-[#4ADE80]">↑ +3</span>
+
+                </div>
+                <span class="mt-2 text-[12.5px] text-white/45">of 100 points</span>
+
+              </div>
+            </div>
+
+            <div class="mt-2">
+
+              <h3 class="text-[14.5px] font-semibold text-white">Ahead of plan</h3>
+              <p class="mt-1 text-[12.5px] leading-relaxed text-white/50">Both channels beat last month. Online did most of the lifting.</p>
+            </div>
+
+          </article>
+
+
+          <!-- Revenue Monthly Bar Chart Card (White) -->
+
+          <article class="flex min-h-[380px] flex-col justify-between rounded-[22px] border border-black/[0.04] bg-white p-6 shadow-[0_2px_10px_rgba(0,0,0,0.025)] lg:col-span-7 group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <!-- Header + Year Switcher -->
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-baseline gap-2.5">
+
+                <h2 class="text-[15px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Revenue</h2>
+                <span id="dash-year-total" class="text-[13px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/50">$390,000 so far this year</span>
+
+              </div>
+              <div class="inline-flex items-center rounded-full bg-[#F1F2F0] p-1 text-[12px] font-medium group-data-[theme=dark]/app:bg-[#23252A]">
+
+                <button type="button" data-dash-year="2025" class="cursor-pointer rounded-full px-3 py-1 text-[#6B7077] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55 group-data-[theme=dark]/app:hover:text-white">2025</button>
+                <button type="button" data-dash-year="2026" class="cursor-pointer rounded-full bg-white px-3 py-1 text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#141517]">2026</button>
+              </div>
+
+            </div>
+
+
+            <!-- Bar Chart Plot Area -->
+            <div class="relative mt-6 flex h-[270px] flex-col justify-end">
+              <!-- Horizontal Y-Axis Gridlines -->
+              <div class="pointer-events-none absolute inset-x-0 bottom-7 top-0 flex flex-col justify-between text-[11px] tabular-nums text-[#9BA0A8] group-data-[theme=dark]/app:text-white/35">
+
+                <div class="flex items-center gap-3">
+                  <span class="w-8 text-right">$50k</span>
+
+                  <div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="w-8 text-right">$40k</span>
+                  <div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="w-8 text-right">$30k</span>
+                  <div class="h-px flex-1 border-t border-dashed border-black/20 group-data-[theme=dark]/app:border-white/25"></div>
+                  <span class="rounded bg-white/90 px-1.5 text-[10.5px] font-medium text-[#6B7077] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:text-white/55">avg $30k</span>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="w-8 text-right">$20k</span>
+                  <div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="w-8 text-right">$10k</span>
+                  <div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div>
+                </div>
+                <div class="flex items-center gap-3">
+                  <span class="w-8 text-right">$0</span>
+                  <div class="h-px flex-1 bg-black/[0.06] group-data-[theme=dark]/app:bg-white/[0.08]"></div>
+                </div>
+              </div>
+
+              <!-- 12 Monthly Bars + Hover Tooltips -->
+              <div class="relative z-10 ml-11 mr-1 grid h-[235px] grid-cols-12 items-end gap-2 sm:gap-3">
+                <!-- Jan -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Jan 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$26,400</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">382</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+11.2%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[52%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Feb -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Feb 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$28,900</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">410</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+14.0%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[58%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Mar -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Mar 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$31,200</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">448</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+16.4%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[62%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Apr -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Apr 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$29,800</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">425</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+9.8%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[59%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- May -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">May 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$34,100</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">491</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+18.1%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[68%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Jun -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Jun 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$36,800</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">518</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+21.3%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[73%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Jul -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Jul 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$33,400</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">472</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+12.7%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[66%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Aug -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Aug 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$35,900</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">504</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+19.0%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[71%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Sep -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-[164px] -translate-x-1/2 rounded-[14px] bg-[#16171A] p-3 text-white shadow-[0_12px_28px_rgba(0,0,0,0.22)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[11.5px] font-semibold">Sep 2026</p>
+                    <div class="mt-1.5 space-y-1 text-[11px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$36,200</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">512</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+20.4%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[72%] w-full max-w-[30px] rounded-t-[8px] bg-[#E4E6E2] transition-colors group-hover/bar:bg-[#C6C9C3] group-data-[theme=dark]/app:bg-white/14 group-data-[theme=dark]/app:group-hover/bar:bg-white/25"></div>
+                </div>
+
+                <!-- Oct (Highlighted Active Month with Reference Tooltip) -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="pointer-events-none absolute -top-2 right-0 z-20 hidden w-[176px] rounded-[14px] bg-[#16171A] p-3.5 text-white shadow-[0_14px_32px_rgba(0,0,0,0.26)] ring-1 ring-white/10 group-hover/bar:block">
+                    <p class="text-[12px] font-semibold">Oct 2026</p>
+                    <div class="mt-2 space-y-1.5 text-[11.5px]">
+                      <div class="flex justify-between"><span class="text-white/55">Revenue</span><span class="font-semibold tabular-nums">$39,500</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">Orders</span><span class="tabular-nums">556</span></div>
+                      <div class="flex justify-between"><span class="text-white/55">vs last year</span><span class="font-medium text-[#4ADE80]">+25.5%</span></div>
+                    </div>
+                  </div>
+                  <div class="h-[79%] w-full max-w-[30px] cursor-pointer rounded-t-[8px] bg-[#16171A] transition-opacity hover:opacity-90 group-data-[theme=dark]/app:bg-white"></div>
+                </div>
+
+                <!-- Nov (Projected / Muted) -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="h-[46%] w-full max-w-[30px] rounded-t-[8px] border border-dashed border-black/12 bg-[#F4F5F3] group-data-[theme=dark]/app:border-white/15 group-data-[theme=dark]/app:bg-white/[0.04]"></div>
+                </div>
+
+                <!-- Dec (Projected / Muted) -->
+                <div class="group/bar relative flex h-full flex-col items-center justify-end">
+                  <div class="h-[54%] w-full max-w-[30px] rounded-t-[8px] border border-dashed border-black/12 bg-[#F4F5F3] group-data-[theme=dark]/app:border-white/15 group-data-[theme=dark]/app:bg-white/[0.04]"></div>
+                </div>
+              </div>
+
+              <!-- X-Axis Month Labels -->
+              <div class="ml-11 mr-1 mt-2 grid grid-cols-12 text-center text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/40">
+                <span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span>
+                <span>Jul</span><span>Aug</span><span>Sep</span>
+                <span class="font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Oct</span>
+                <span>Nov</span><span>Dec</span>
+              </div>
+            </div>
+          </article>
+        </section>
+      </main>
+
+      <!-- =================================================================== -->
+      <!-- VIEW 2: ANALYTICS                                                   -->
+      <!-- =================================================================== -->
+      <main id="view-analytics" class="mt-7 hidden">
+        <!-- Title + Live Pill -->
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <h1 class="text-[30px] font-semibold leading-tight tracking-[-0.03em] text-[#141517] group-data-[theme=dark]/app:text-white">Analytics</h1>
+          <div class="inline-flex items-center gap-2 rounded-full border border-black/[0.05] bg-white px-3.5 py-1.5 text-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#141517]">
+            <span class="h-2 w-2 rounded-full bg-[#22C55E]"></span>
+            <span class="font-semibold tabular-nums text-[#141517]">1,284</span>
+            <span class="text-[#7B8088]">live now</span>
+          </div>
+        </div>
+
+        <!-- Analytics Sub-controls -->
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <!-- Range Selector -->
+            <div class="inline-flex items-center gap-0.5 rounded-full bg-[#E7E9E6] p-1 text-[12px] font-medium group-data-[theme=dark]/app:bg-[#1B1C1F]">
+              <button type="button" data-analytics-range="7D" class="cursor-pointer rounded-full px-3 py-1 text-[#62666D] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55">7D</button>
+              <button type="button" data-analytics-range="30D" class="cursor-pointer rounded-full bg-white px-3.5 py-1 text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors group-data-[theme=dark]/app:bg-[#2B2D32] group-data-[theme=dark]/app:text-white">30D</button>
+              <button type="button" data-analytics-range="90D" class="cursor-pointer rounded-full px-3 py-1 text-[#62666D] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55">90D</button>
+              <button type="button" data-analytics-range="12M" class="cursor-pointer rounded-full px-3 py-1 text-[#62666D] transition-colors hover:text-[#141517] group-data-[theme=dark]/app:text-white/55">12M</button>
+            </div>
+            <!-- Channel Selector -->
+            <div class="inline-flex items-center gap-0.5 rounded-full bg-[#E7E9E6] p-1 text-[12px] font-medium group-data-[theme=dark]/app:bg-[#1B1C1F]">
+              <button type="button" class="cursor-pointer rounded-full bg-white px-3.5 py-1 text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.06)] group-data-[theme=dark]/app:bg-[#2B2D32] group-data-[theme=dark]/app:text-white">All</button>
+              <button type="button" class="cursor-pointer rounded-full px-3.5 py-1 text-[#62666D] hover:text-[#141517] group-data-[theme=dark]/app:text-white/55">Online</button>
+              <button type="button" class="cursor-pointer rounded-full px-3.5 py-1 text-[#62666D] hover:text-[#141517] group-data-[theme=dark]/app:text-white/55">In store</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <!-- vs previous period Toggle -->
+            <button id="compare-toggle" type="button" aria-pressed="true" class="inline-flex cursor-pointer items-center gap-2 text-[12.5px] font-medium text-[#52565B] group-data-[theme=dark]/app:text-white/70">
+              <span id="compare-track" class="relative inline-flex h-5 w-9 items-center rounded-full bg-[#16171A] transition-colors group-data-[theme=dark]/app:bg-white">
+                <span id="compare-thumb" class="inline-block h-3.5 w-3.5 translate-x-[18px] rounded-full bg-white transition-transform group-data-[theme=dark]/app:bg-[#141517]"></span>
+              </span>
+              <span>vs previous period</span>
+            </button>
+
+            <!-- Export CSV -->
+            <button type="button" class="inline-flex cursor-pointer items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 py-2 text-[12.5px] font-medium text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.025)] transition-colors hover:bg-[#FAFBF9] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-[#1B1C1F] group-data-[theme=dark]/app:text-white">
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" x2="12" y1="15" y2="3" />
+              </svg>
+              <span>Export CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 5-Column KPI Sparkline Row -->
+        <section aria-label="Analytics summary metrics" class="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+          <!-- Card 1: Revenue (Dark Selected) -->
+          <article class="flex min-h-[158px] flex-col justify-between rounded-[20px] border border-white/[0.06] bg-[#16171A] p-4.5 text-white shadow-[0_8px_22px_rgba(0,0,0,0.10)] group-data-[theme=dark]/app:bg-[#1E2025]">
+            <div>
+              <h2 class="text-[12.5px] font-medium text-white/70">Revenue</h2>
+              <p class="mt-1.5 text-[27px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-white">$37,163</p>
+              <div class="mt-2 flex items-center gap-1.5 text-[11px]">
+                <span class="rounded-full bg-[#1A3828] px-2 py-0.5 font-medium text-[#4ADE80]">↑ 8.1%</span>
+                <span class="text-white/45">vs previous</span>
+              </div>
+            </div>
+            <svg class="mt-3 h-8 w-full text-white" viewBox="0 0 180 32" fill="none" aria-hidden="true">
+              <path d="M2 24 L18 19 L34 23 L52 14 L68 17 L86 11 L104 16 L122 8 L142 13 L160 7 L178 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </article>
+
+          <!-- Card 2: Orders -->
+          <article class="flex min-h-[158px] flex-col justify-between rounded-[20px] border border-black/[0.04] bg-white p-4.5 shadow-[0_2px_8px_rgba(0,0,0,0.02)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div>
+              <h2 class="text-[12.5px] font-medium text-[#6B7077] group-data-[theme=dark]/app:text-white/60">Orders</h2>
+              <p class="mt-1.5 text-[27px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">532</p>
+              <div class="mt-2 flex items-center gap-1.5 text-[11px]">
+                <span class="rounded-full bg-[#E7F6EC] px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 7.6%</span>
+                <span class="text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">vs previous</span>
+              </div>
+            </div>
+            <svg class="mt-3 h-8 w-full text-[#16171A] group-data-[theme=dark]/app:text-white/80" viewBox="0 0 180 32" fill="none" aria-hidden="true">
+              <path d="M2 22 L20 25 L38 18 L56 20 L74 13 L92 17 L110 12 L130 15 L150 9 L166 13 L178 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </article>
+
+          <!-- Card 3: Average order value -->
+          <article class="flex min-h-[158px] flex-col justify-between rounded-[20px] border border-black/[0.04] bg-white p-4.5 shadow-[0_2px_8px_rgba(0,0,0,0.02)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div>
+              <h2 class="text-[12.5px] font-medium text-[#6B7077] group-data-[theme=dark]/app:text-white/60">Average order value</h2>
+              <p class="mt-1.5 text-[27px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">$69.87</p>
+              <div class="mt-2 flex items-center gap-1.5 text-[11px]">
+                <span class="rounded-full bg-[#E7F6EC] px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 0.5%</span>
+                <span class="text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">vs previous</span>
+              </div>
+            </div>
+            <svg class="mt-3 h-8 w-full text-[#16171A] group-data-[theme=dark]/app:text-white/80" viewBox="0 0 180 32" fill="none" aria-hidden="true">
+              <path d="M2 18 L22 15 L40 20 L60 16 L80 19 L98 14 L118 18 L138 15 L158 17 L178 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </article>
+
+          <!-- Card 4: Conversion -->
+          <article class="flex min-h-[158px] flex-col justify-between rounded-[20px] border border-black/[0.04] bg-white p-4.5 shadow-[0_2px_8px_rgba(0,0,0,0.02)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div>
+              <h2 class="text-[12.5px] font-medium text-[#6B7077] group-data-[theme=dark]/app:text-white/60">Conversion</h2>
+              <p class="mt-1.5 text-[27px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">4.53%</p>
+              <div class="mt-2 flex items-center gap-1.5 text-[11px]">
+                <span class="rounded-full bg-[#E7F6EC] px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ +0.4 pp</span>
+                <span class="text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">vs previous</span>
+              </div>
+            </div>
+            <svg class="mt-3 h-8 w-full text-[#16171A] group-data-[theme=dark]/app:text-white/80" viewBox="0 0 180 32" fill="none" aria-hidden="true">
+              <path d="M2 25 L24 22 L44 24 L66 17 L86 19 L108 14 L128 16 L150 11 L178 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </article>
+
+          <!-- Card 5: Returning customers -->
+          <article class="flex min-h-[158px] flex-col justify-between rounded-[20px] border border-black/[0.04] bg-white p-4.5 shadow-[0_2px_8px_rgba(0,0,0,0.02)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div>
+              <h2 class="text-[12.5px] font-medium text-[#6B7077] group-data-[theme=dark]/app:text-white/60">Returning customers</h2>
+              <p class="mt-1.5 text-[27px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">38.7%</p>
+              <div class="mt-2 flex items-center gap-1.5 text-[11px]">
+                <span class="rounded-full bg-[#E7F6EC] px-2 py-0.5 font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ +1.0 pp</span>
+                <span class="text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">vs previous</span>
+              </div>
+            </div>
+            <svg class="mt-3 h-8 w-full text-[#16171A] group-data-[theme=dark]/app:text-white/80" viewBox="0 0 180 32" fill="none" aria-hidden="true">
+              <path d="M2 23 L22 20 L42 22 L62 16 L82 18 L104 13 L126 14 L148 11 L178 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </article>
+        </section>
+
+        <!-- Bottom Analytics Row -->
+        <section class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <!-- Revenue Over Time Dual-Series Chart -->
+          <article class="flex min-h-[385px] flex-col justify-between rounded-[22px] border border-black/[0.04] bg-white p-6 shadow-[0_2px_10px_rgba(0,0,0,0.025)] lg:col-span-8 group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 class="text-[14px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Revenue over time</h2>
+                <div class="mt-1.5 flex items-center gap-2.5">
+                  <span class="text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">$37,163</span>
+                  <span class="rounded-full bg-[#E7F6EC] px-2 py-0.5 text-[11.5px] font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 8.1%</span>
+                </div>
+                <p class="mt-1 text-[12px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">Last 30 days, all channels</p>
+              </div>
+              <div class="flex items-center gap-5 text-[12px] text-[#6B7077] group-data-[theme=dark]/app:text-white/60">
+                <span class="inline-flex items-center gap-2">
+                  <span class="h-[2px] w-4 rounded-full bg-[#16171A] group-data-[theme=dark]/app:bg-white"></span>
+                  <span>This period</span>
+                </span>
+                <span class="inline-flex items-center gap-2">
+                  <span class="h-0 w-4 border-t-[1.5px] border-dashed border-[#9BA0A8]"></span>
+                  <span>Previous period</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- Interactive SVG Dual-Line Chart -->
+            <div class="group/chart relative mt-5 h-[245px] w-full">
+              <!-- Y-Axis Gridlines -->
+              <div class="pointer-events-none absolute inset-x-0 bottom-5 top-0 flex flex-col justify-between text-[11px] tabular-nums text-[#9BA0A8] group-data-[theme=dark]/app:text-white/35">
+                <div class="flex items-center gap-3"><span class="w-8 text-right">$2k</span><div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div></div>
+                <div class="flex items-center gap-3"><span class="w-8 text-right">$1.5k</span><div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div></div>
+                <div class="flex items-center gap-3"><span class="w-8 text-right">$1k</span><div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div></div>
+                <div class="flex items-center gap-3"><span class="w-8 text-right">$500</span><div class="h-px flex-1 bg-black/[0.05] group-data-[theme=dark]/app:bg-white/[0.06]"></div></div>
+                <div class="flex items-center gap-3"><span class="w-8 text-right">$0</span><div class="h-px flex-1 bg-black/[0.06] group-data-[theme=dark]/app:bg-white/[0.08]"></div></div>
+              </div>
+
+              <!-- Plot SVG -->
+              <svg class="absolute bottom-5 left-11 right-0 top-0 h-[calc(100%-20px)] w-[calc(100%-44px)] overflow-visible" viewBox="0 0 700 220" preserveAspectRatio="none" aria-label="Revenue over time trend chart">
+                <defs>
+                  <linearGradient id="revAreaFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.12" />
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0.0" />
+                  </linearGradient>
+                </defs>
+                <!-- Soft Area Fill -->
+                <path d="M 0 138 C 35 125, 65 48, 100 58 C 135 68, 160 128, 195 118 C 230 108, 260 66, 295 82 C 330 98, 360 112, 395 92 C 430 72, 460 54, 495 76 C 530 98, 565 114, 600 72 C 635 32, 665 58, 700 66 L 700 220 L 0 220 Z" fill="url(#revAreaFill)" class="text-[#16171A] group-data-[theme=dark]/app:text-white" />
+                <!-- Previous Period Dashed Line -->
+                <path id="analytics-prev-line" d="M 0 152 C 35 144, 65 92, 100 104 C 135 116, 160 142, 195 130 C 230 118, 260 98, 295 112 C 330 126, 360 134, 395 116 C 430 98, 460 90, 495 106 C 530 122, 565 132, 600 104 C 635 84, 665 96, 700 102" fill="none" stroke-width="1.6" stroke-dasharray="4 4" class="stroke-[#A3A8AE] group-data-[theme=dark]/app:stroke-white/35" />
+                <!-- This Period Primary Line -->
+                <path d="M 0 138 C 35 125, 65 48, 100 58 C 135 68, 160 128, 195 118 C 230 108, 260 66, 295 82 C 330 98, 360 112, 395 92 C 430 72, 460 54, 495 76 C 530 98, 565 114, 600 72 C 635 32, 665 58, 700 66" fill="none" stroke-width="2.2" stroke-linecap="round" class="stroke-[#16171A] group-data-[theme=dark]/app:stroke-white" />
+                <!-- Highlighted Marker (Thu, Oct 8) -->
+                <line x1="295" y1="0" x2="295" y2="220" stroke-width="1" stroke-dasharray="3 3" class="stroke-black/15 group-data-[theme=dark]/app:stroke-white/20" />
+                <circle cx="295" cy="82" r="5" class="fill-[#16171A] stroke-white stroke-[2.5] group-data-[theme=dark]/app:fill-white group-data-[theme=dark]/app:stroke-[#18191C]" />
+                <circle cx="295" cy="112" r="4" class="fill-white stroke-[#8A8F98] stroke-[2] group-data-[theme=dark]/app:fill-[#18191C]" />
+              </svg>
+
+              <!-- Floating Tooltip Card (Visible on chart hover or always softly anchored at Thu, Oct 8) -->
+              <div class="pointer-events-none absolute left-[45%] top-3 z-20 hidden w-[192px] rounded-[14px] border border-black/[0.06] bg-white p-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.10)] sm:block group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-[#23252A] group-data-[theme=dark]/app:shadow-[0_12px_30px_rgba(0,0,0,0.45)]">
+                <p class="text-[12px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Thu, Oct 8</p>
+                <div class="mt-2 space-y-1.5 text-[11.5px]">
+                  <div class="flex items-center justify-between">
+                    <span class="inline-flex items-center gap-1.5 text-[#6B7077] group-data-[theme=dark]/app:text-white/60">
+                      <span class="h-2 w-2 rounded-full bg-[#16171A] group-data-[theme=dark]/app:bg-white"></span>
+                      <span>This period</span>
+                    </span>
+                    <span class="font-semibold tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">$1,313</span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <span class="inline-flex items-center gap-1.5 text-[#6B7077] group-data-[theme=dark]/app:text-white/60">
+                      <span class="h-2 w-2 rounded-full border border-[#8A8F98]"></span>
+                      <span>Tue, Sep 8</span>
+                    </span>
+                    <span class="tabular-nums text-[#6B7077] group-data-[theme=dark]/app:text-white/65">$1,062</span>
+                  </div>
+                </div>
+                <div class="mt-2.5 border-t border-black/[0.06] pt-2 text-[11.5px] font-medium text-[#15803D] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:text-[#4ADE80]">
+                  +24.2% vs previous
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Online vs In Store Card -->
+          <article class="flex min-h-[385px] flex-col justify-between rounded-[22px] border border-black/[0.04] bg-white p-6 shadow-[0_2px_10px_rgba(0,0,0,0.025)] lg:col-span-4 group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+            <div>
+              <h2 class="text-[15px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Online vs in store</h2>
+
+              <!-- Split Ratio Header -->
+              <div class="mt-6 flex items-baseline justify-between">
+                <div>
+                  <span class="text-[24px] font-semibold tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">66%</span>
+                  <span class="ml-1 text-[13px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">online</span>
+                </div>
+                <div>
+                  <span class="text-[24px] font-semibold tracking-[-0.03em] tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">34%</span>
+                  <span class="ml-1 text-[13px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">in store</span>
+                </div>
+              </div>
+
+              <!-- Split Bar -->
+              <div class="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-[#E6E8E5] group-data-[theme=dark]/app:bg-white/12">
+                <div class="h-full w-[66%] rounded-full bg-[#16171A] group-data-[theme=dark]/app:bg-white"></div>
+              </div>
+
+              <!-- Breakdown Rows -->
+              <div class="mt-7 divide-y divide-black/[0.06] group-data-[theme=dark]/app:divide-white/[0.07]">
+                <!-- Row 1: Online shop -->
+                <div class="flex items-center justify-between gap-3 py-4">
+                  <div class="flex items-center gap-3">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F3F4F2] text-[#141517] group-data-[theme=dark]/app:bg-white/[0.08] group-data-[theme=dark]/app:text-white">
+                      <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+                        <path d="M2 12h20" />
+                      </svg>
+                    </span>
+                    <div>
+                      <p class="text-[13.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Online shop</p>
+                      <p class="text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">352 orders, $69.16 average</p>
+                    </div>
+                  </div>
+                  <div class="text-right">
+                    <p class="text-[14px] font-semibold tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">$24,344</p>
+                    <span class="mt-1 inline-block rounded-full bg-[#E7F6EC] px-2 py-0.5 text-[11px] font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 8.8%</span>
+                  </div>
+                </div>
+
+                <!-- Row 2: Main St + Harbor -->
+                <div class="flex items-center justify-between gap-3 py-4">
+                  <div class="flex items-center gap-3">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F3F4F2] text-[#141517] group-data-[theme=dark]/app:bg-white/[0.08] group-data-[theme=dark]/app:text-white">
+                      <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
+                        <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                        <path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4" />
+                        <path d="M2 7h20" />
+                      </svg>
+                    </span>
+                    <div>
+                      <p class="text-[13.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Main St + Harbor</p>
+                      <p class="text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">180 orders, $71.22 average</p>
+                    </div>
+                  </div>
+                  <div class="text-right">
+                    <p class="text-[14px] font-semibold tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">$12,819</p>
+                    <span class="mt-1 inline-block rounded-full bg-[#E7F6EC] px-2 py-0.5 text-[11px] font-medium text-[#15803D] group-data-[theme=dark]/app:bg-[#173524] group-data-[theme=dark]/app:text-[#4ADE80]">↑ 6.8%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </section>
+      </main>
+
+      <!-- =================================================================== -->
+      <!-- VIEW 3: WORKSPACE — SPRING LAUNCH                                   -->
+      <!-- =================================================================== -->
+      <main id="view-workspace" class="mt-7 hidden">
+        <!-- Title + Board Switcher + Live Pill -->
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex flex-wrap items-center gap-3.5">
+            <h1 class="text-[30px] font-semibold leading-tight tracking-[-0.03em] text-[#141517] group-data-[theme=dark]/app:text-white">Spring Launch</h1>
+            <div class="flex items-center gap-2">
+              <button type="button" class="inline-flex cursor-pointer items-center gap-2 rounded-full border border-black/[0.06] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#141517] shadow-[0_1px_2px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-[#26282C] group-data-[theme=dark]/app:text-white">
+                <span>Spring Launch</span>
+                <span class="rounded-full bg-[#F1F2F0] px-1.5 py-0.2 text-[11px] font-semibold tabular-nums text-[#5C6068] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white/80">8</span>
+              </button>
+              <button type="button" class="inline-flex cursor-pointer items-center gap-2 rounded-full border border-transparent px-3.5 py-1.5 text-[12.5px] font-medium text-[#6B7077] transition-colors hover:bg-black/[0.04] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:text-white/55 group-data-[theme=dark]/app:hover:text-white">
+                <span>Retail Plan</span>
+                <span class="rounded-full bg-[#E7E9E6] px-1.5 py-0.2 text-[11px] font-medium tabular-nums text-[#6B7077] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/60">5</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="inline-flex items-center gap-2 rounded-full border border-black/[0.05] bg-white px-3.5 py-1.5 text-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/10 group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#141517]">
+            <span class="h-2 w-2 rounded-full bg-[#22C55E]"></span>
+            <span class="font-semibold tabular-nums text-[#141517]">1,290</span>
+            <span class="text-[#7B8088]">live now</span>
+          </div>
+        </div>
+
+        <!-- Collection Summary & Filters Banner -->
+        <section class="mt-5 rounded-[22px] border border-black/[0.04] bg-white px-6 py-5 shadow-[0_2px_10px_rgba(0,0,0,0.025)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#18191C] group-data-[theme=dark]/app:shadow-none">
+          <div class="flex items-start gap-3">
+            <span class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#F3F4F2] text-[#141517] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white">
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+              </svg>
+            </span>
+            <div>
+              <h2 class="text-[14.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Bath &amp; garden collection — online and bath shops.</h2>
+              <p class="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                <span class="inline-flex items-center gap-1.5">
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="18" rx="2.5" />
+                    <path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" />
+                  </svg>
+                  <span>Due Nov 26, 2026, in 34 days</span>
+                </span>
+                <span>·</span>
+                <span>8 cards</span>
+              </p>
+            </div>
+          </div>
+
+          <!-- Filter Bar + Progress Ring + Add Card CTA -->
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-black/[0.05] pt-4 group-data-[theme=dark]/app:border-white/[0.06]">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="text-[12px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">Show cards for</span>
+              <div class="flex items-center gap-1.5" role="group" aria-label="Filter cards by team member">
+                <button type="button" data-member-filter="ALL" class="flex h-7 cursor-pointer items-center justify-center rounded-full bg-[#16171A] px-2.5 text-[11px] font-semibold text-white transition-colors group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#111214]">All</button>
+                <button type="button" data-member-filter="MK" class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#EEF0ED] text-[11px] font-semibold text-[#4B4F56] transition-colors hover:bg-[#E1E4DF] group-data-[theme=dark]/app:bg-[#26282C] group-data-[theme=dark]/app:text-white/75 group-data-[theme=dark]/app:hover:bg-[#32353B]">MK</button>
+                <button type="button" data-member-filter="JO" class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#EEF0ED] text-[11px] font-semibold text-[#4B4F56] transition-colors hover:bg-[#E1E4DF] group-data-[theme=dark]/app:bg-[#26282C] group-data-[theme=dark]/app:text-white/75 group-data-[theme=dark]/app:hover:bg-[#32353B]">JO</button>
+                <button type="button" data-member-filter="AP" class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#EEF0ED] text-[11px] font-semibold text-[#4B4F56] transition-colors hover:bg-[#E1E4DF] group-data-[theme=dark]/app:bg-[#26282C] group-data-[theme=dark]/app:text-white/75 group-data-[theme=dark]/app:hover:bg-[#32353B]">AP</button>
+                <button type="button" data-member-filter="LT" class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#EEF0ED] text-[11px] font-semibold text-[#4B4F56] transition-colors hover:bg-[#E1E4DF] group-data-[theme=dark]/app:bg-[#26282C] group-data-[theme=dark]/app:text-white/75 group-data-[theme=dark]/app:hover:bg-[#32353B]">LT</button>
+                <button type="button" data-member-filter="PS" class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#EEF0ED] text-[11px] font-semibold text-[#4B4F56] transition-colors hover:bg-[#E1E4DF] group-data-[theme=dark]/app:bg-[#26282C] group-data-[theme=dark]/app:text-white/75 group-data-[theme=dark]/app:hover:bg-[#32353B]">PS</button>
+              </div>
+
+              <div class="hidden h-6 w-px bg-black/[0.08] sm:block group-data-[theme=dark]/app:bg-white/10"></div>
+
+              <!-- 25% Completion Ring -->
+              <div class="flex items-center gap-2.5">
+                <div class="relative flex h-10 w-10 items-center justify-center">
+                  <svg class="h-full w-full" viewBox="0 0 44 44" aria-hidden="true">
+                    <circle cx="22" cy="22" r="17" fill="none" stroke-width="3.5" class="stroke-[#EAECE9] group-data-[theme=dark]/app:stroke-white/12" />
+                    <circle cx="22" cy="22" r="17" fill="none" stroke-width="3.5" stroke-dasharray="26.70 80.11" stroke-linecap="round" transform="rotate(-90 22 22)" class="stroke-[#16171A] group-data-[theme=dark]/app:stroke-white" />
+                  </svg>
+                  <span class="absolute text-[9.5px] font-semibold tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">25%</span>
+                </div>
+                <div class="leading-tight">
+                  <p class="text-[13px] font-semibold tabular-nums text-[#141517] group-data-[theme=dark]/app:text-white">2 of 8</p>
+                  <p class="text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">cards done</p>
+                </div>
+              </div>
+            </div>
+
+            <button type="button" class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#16171A] px-4 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-[#26282D] group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#111214] group-data-[theme=dark]/app:hover:bg-white/90">
+              <span>+</span>
+              <span>Add card</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 4-Column Kanban Board -->
+        <section aria-label="Spring Launch Kanban board" class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <!-- Column 1: To do (3) -->
+          <div class="flex flex-col rounded-[20px] border border-black/[0.03] bg-[#E9EBEA] p-3.5 group-data-[theme=dark]/app:border-white/[0.05] group-data-[theme=dark]/app:bg-[#18191C]">
+            <div class="mb-3 flex items-center justify-between px-1">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full bg-[#9CA3AF]"></span>
+                <h3 class="text-[13.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">To do</h3>
+                <span class="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#5C6068] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/65">3</span>
+              </div>
+              <button type="button" aria-label="Add card to To do" class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#7D828A] hover:bg-black/[0.06] hover:text-[#141517] group-data-[theme=dark]/app:text-white/50 group-data-[theme=dark]/app:hover:bg-white/10">+</button>
+            </div>
+
+            <div class="space-y-3">
+              <!-- Card 1 -->
+              <article data-members="AP" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#10B981]"></span>
+                  <span>Copy</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Write product stories for 8 new pieces</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                  <span class="tabular-nums">0/3</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#ECEEEB] group-data-[theme=dark]/app:bg-white/10"></div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white">AP</span>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Due in 5 days</span>
+                  </div>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    <span>2</span>
+                  </span>
+                </div>
+              </article>
+
+              <!-- Card 2 -->
+              <article data-members="JO" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#F59E0B]"></span>
+                  <span>Buying</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Order sage towel colourway</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                  <span class="tabular-nums">0/2</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#ECEEEB] group-data-[theme=dark]/app:bg-white/10"></div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white">JO</span>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Due in 8 days</span>
+                  </div>
+                </div>
+              </article>
+
+              <!-- Card 3 (clipped below fold in video; estimated to complete 8-card count) -->
+              <article data-members="PS" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#64748B]"></span>
+                  <span>Store</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Prep window display signage</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                  <span class="tabular-nums">0/2</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#ECEEEB] group-data-[theme=dark]/app:bg-white/10"></div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white">PS</span>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Due in 11 days</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <button type="button" class="mt-3 flex cursor-pointer items-center gap-1.5 rounded-xl px-2 py-2 text-[12.5px] font-medium text-[#7D828A] transition-colors hover:bg-black/[0.04] hover:text-[#141517] group-data-[theme=dark]/app:text-white/45 group-data-[theme=dark]/app:hover:bg-white/[0.04] group-data-[theme=dark]/app:hover:text-white">
+              <span>+</span>
+              <span>Add card</span>
+            </button>
+          </div>
+
+          <!-- Column 2: In progress (2) -->
+          <div class="flex flex-col rounded-[20px] border border-black/[0.03] bg-[#E9EBEA] p-3.5 group-data-[theme=dark]/app:border-white/[0.05] group-data-[theme=dark]/app:bg-[#18191C]">
+            <div class="mb-3 flex items-center justify-between px-1">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full bg-[#F59E0B]"></span>
+                <h3 class="text-[13.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">In progress</h3>
+                <span class="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#5C6068] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/65">2</span>
+              </div>
+              <button type="button" aria-label="Add card to In progress" class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#7D828A] hover:bg-black/[0.06] hover:text-[#141517] group-data-[theme=dark]/app:text-white/50 group-data-[theme=dark]/app:hover:bg-white/10">+</button>
+            </div>
+
+            <div class="space-y-3">
+              <!-- Card 1 -->
+              <article data-members="MK,AP" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#0EA5E9]"></span>
+                  <span>Photo</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Photo shoot bath mat + throws</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                  <span class="tabular-nums">2/4</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#ECEEEB] group-data-[theme=dark]/app:bg-white/10">
+                    <div class="h-full w-1/2 rounded-full bg-[#16171A] group-data-[theme=dark]/app:bg-white"></div>
+                  </div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <div class="flex -space-x-1.5">
+                      <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#16171A] text-[10px] font-semibold text-white ring-2 ring-white group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#111214] group-data-[theme=dark]/app:ring-[#202226]">MK</span>
+                      <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] ring-2 ring-white group-data-[theme=dark]/app:bg-white/15 group-data-[theme=dark]/app:text-white group-data-[theme=dark]/app:ring-[#202226]">AP</span>
+                    </div>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Due in 7 days</span>
+                  </div>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    <span>3</span>
+                  </span>
+                </div>
+              </article>
+
+              <!-- Card 2 -->
+              <article data-members="AP" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#8B5CF6]"></span>
+                  <span>Design</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Landing page design</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                  <span class="tabular-nums">1/3</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#ECEEEB] group-data-[theme=dark]/app:bg-white/10">
+                    <div class="h-full w-1/3 rounded-full bg-[#16171A] group-data-[theme=dark]/app:bg-white"></div>
+                  </div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white">AP</span>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Due in 9 days</span>
+                  </div>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    <span>4</span>
+                  </span>
+                </div>
+              </article>
+            </div>
+
+            <button type="button" class="mt-3 flex cursor-pointer items-center gap-1.5 rounded-xl px-2 py-2 text-[12.5px] font-medium text-[#7D828A] transition-colors hover:bg-black/[0.04] hover:text-[#141517] group-data-[theme=dark]/app:text-white/45 group-data-[theme=dark]/app:hover:bg-white/[0.04] group-data-[theme=dark]/app:hover:text-white">
+              <span>+</span>
+              <span>Add card</span>
+            </button>
+          </div>
+
+          <!-- Column 3: Review (1) -->
+          <div class="flex flex-col rounded-[20px] border border-black/[0.03] bg-[#E9EBEA] p-3.5 group-data-[theme=dark]/app:border-white/[0.05] group-data-[theme=dark]/app:bg-[#18191C]">
+            <div class="mb-3 flex items-center justify-between px-1">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full bg-[#6366F1]"></span>
+                <h3 class="text-[13.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Review</h3>
+                <span class="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#5C6068] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/65">1</span>
+              </div>
+              <button type="button" aria-label="Add card to Review" class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#7D828A] hover:bg-black/[0.06] hover:text-[#141517] group-data-[theme=dark]/app:text-white/50 group-data-[theme=dark]/app:hover:bg-white/10">+</button>
+            </div>
+
+            <div class="space-y-3">
+              <!-- Card 1 -->
+              <article data-members="MK" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#8B5CF6]"></span>
+                  <span>Design</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Packaging inserts, print proof</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                  <span class="tabular-nums">2/2</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#ECEEEB] group-data-[theme=dark]/app:bg-white/10">
+                    <div class="h-full w-full rounded-full bg-[#16171A] group-data-[theme=dark]/app:bg-white"></div>
+                  </div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#16171A] text-[10px] font-semibold text-white group-data-[theme=dark]/app:bg-white group-data-[theme=dark]/app:text-[#111214]">MK</span>
+                    <span class="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium text-[#B45309] group-data-[theme=dark]/app:bg-[#3A2B12] group-data-[theme=dark]/app:text-[#FBBF24]">Due tomorrow</span>
+                  </div>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    <span>5</span>
+                  </span>
+                </div>
+              </article>
+            </div>
+
+            <button type="button" class="mt-3 flex cursor-pointer items-center gap-1.5 rounded-xl px-2 py-2 text-[12.5px] font-medium text-[#7D828A] transition-colors hover:bg-black/[0.04] hover:text-[#141517] group-data-[theme=dark]/app:text-white/45 group-data-[theme=dark]/app:hover:bg-white/[0.04] group-data-[theme=dark]/app:hover:text-white">
+              <span>+</span>
+              <span>Add card</span>
+            </button>
+          </div>
+
+          <!-- Column 4: Done (2) -->
+          <div class="flex flex-col rounded-[20px] border border-black/[0.03] bg-[#E9EBEA] p-3.5 group-data-[theme=dark]/app:border-white/[0.05] group-data-[theme=dark]/app:bg-[#18191C]">
+            <div class="mb-3 flex items-center justify-between px-1">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full bg-[#22C55E]"></span>
+                <h3 class="text-[13.5px] font-semibold text-[#141517] group-data-[theme=dark]/app:text-white">Done</h3>
+                <span class="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#5C6068] group-data-[theme=dark]/app:bg-white/10 group-data-[theme=dark]/app:text-white/65">2</span>
+              </div>
+              <button type="button" aria-label="Add card to Done" class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#7D828A] hover:bg-black/[0.06] hover:text-[#141517] group-data-[theme=dark]/app:text-white/50 group-data-[theme=dark]/app:hover:bg-white/10">+</button>
+            </div>
+
+            <div class="space-y-3">
+              <!-- Card 1 -->
+              <article data-members="LT" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#16A34A]"></span>
+                  <span>Ops</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Confirm launch date with suppliers</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#15803D] group-data-[theme=dark]/app:text-[#4ADE80]">
+                  <span class="font-medium tabular-nums">✓ 2/2</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#E7F6EC] group-data-[theme=dark]/app:bg-[#173524]">
+                    <div class="h-full w-full rounded-full bg-[#22C55E]"></div>
+                  </div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white">LT</span>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Done Oct 19</span>
+                  </div>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] text-[#8A8F98] group-data-[theme=dark]/app:text-white/45">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    <span>1</span>
+                  </span>
+                </div>
+              </article>
+
+              <!-- Card 2 -->
+              <article data-members="JO" class="rounded-[16px] border border-black/[0.04] bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.03)] group-data-[theme=dark]/app:border-white/[0.06] group-data-[theme=dark]/app:bg-[#202226] group-data-[theme=dark]/app:shadow-none">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F2] px-2.5 py-0.5 text-[11px] font-medium text-[#52565B] group-data-[theme=dark]/app:bg-white/[0.07] group-data-[theme=dark]/app:text-white/70">
+                  <span class="h-1.5 w-1.5 rounded-full bg-[#F59E0B]"></span>
+                  <span>Buying</span>
+                </span>
+                <h4 class="mt-2.5 text-[13.5px] font-semibold leading-snug text-[#141517] group-data-[theme=dark]/app:text-white">Pick hero product</h4>
+                <div class="mt-3 flex items-center gap-2 text-[11px] text-[#15803D] group-data-[theme=dark]/app:text-[#4ADE80]">
+                  <span class="font-medium tabular-nums">✓ 1/1</span>
+                  <div class="h-1 flex-1 overflow-hidden rounded-full bg-[#E7F6EC] group-data-[theme=dark]/app:bg-[#173524]">
+                    <div class="h-full w-full rounded-full bg-[#22C55E]"></div>
+                  </div>
+                </div>
+                <div class="mt-3.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[#E7E9E6] text-[10px] font-semibold text-[#3C4047] group-data-[theme=dark]/app:bg-white/12 group-data-[theme=dark]/app:text-white">JO</span>
+                    <span class="text-[11.5px] text-[#7D828A] group-data-[theme=dark]/app:text-white/50">Done Oct 15</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <button type="button" class="mt-3 flex cursor-pointer items-center gap-1.5 rounded-xl px-2 py-2 text-[12.5px] font-medium text-[#7D828A] transition-colors hover:bg-black/[0.04] hover:text-[#141517] group-data-[theme=dark]/app:text-white/45 group-data-[theme=dark]/app:hover:bg-white/[0.04] group-data-[theme=dark]/app:hover:text-white">
+              <span>+</span>
+              <span>Add card</span>
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Interactive View Switching, Theme Toggle & Filter Logic (class/dataset only, zero inline styles) -->
+  <script>
+    (function () {
+      const app = document.getElementById('app');
+      const views = {
+        dashboard: document.getElementById('view-dashboard'),
+        analytics: document.getElementById('view-analytics'),
+        workspace: document.getElementById('view-workspace')
+      };
+
+      const topNavActive = ['bg-[#141517]', 'text-white', 'group-data-[theme=dark]/app:bg-white', 'group-data-[theme=dark]/app:text-[#111214]'];
+      const topNavIdle = ['text-[#5C6068]', 'hover:text-[#141517]', 'group-data-[theme=dark]/app:text-white/60', 'group-data-[theme=dark]/app:hover:text-white'];
+
+      const railActive = ['bg-white', 'text-[#141517]'];
+      const railIdle = ['text-white/55', 'hover:bg-white/10', 'hover:text-white'];
+
+      function setView(target) {
+        if (!views[target]) return;
+        app.dataset.view = target;
+
+        Object.keys(views).forEach((key) => {
+          views[key].classList.toggle('hidden', key !== target);
+          views[key].classList.toggle('block', key === target);
+        });
+
+        // Update top nav active pill (none active when in Workspace, matching video 00:05.0–00:06.5)
+        document.querySelectorAll('nav [data-top-nav]').forEach((btn) => {
+          const isMatch = btn.dataset.topNav === target;
+          btn.classList.remove(...topNavActive, ...topNavIdle);
+          btn.classList.add(...(isMatch ? topNavActive : topNavIdle));
+        });
+
+        // Update left rail active circle
+        const activeRailKey = target === 'workspace' ? 'workspace' : 'dashboard';
+        document.querySelectorAll('[data-rail-nav]').forEach((btn) => {
+          const isMatch = btn.dataset.railNav === activeRailKey;
+          btn.classList.remove(...railActive, ...railIdle);
+          btn.classList.add(...(isMatch ? railActive : railIdle));
+        });
+      }
+
+      document.querySelectorAll('[data-top-nav]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          setView(el.dataset.topNav);
+        });
+      });
+
+      document.querySelectorAll('[data-rail-nav]').forEach((el) => {
+        el.addEventListener('click', () => setView(el.dataset.railNav));
+      });
+
+      // Light / Dark Theme Toggle
+      const themeBtn = document.getElementById('theme-toggle');
+      themeBtn.addEventListener('click', () => {
+        app.dataset.theme = app.dataset.theme === 'dark' ? 'light' : 'dark';
+      });
+
+      // Dashboard Channel Switcher
+      const channelData = {
+        overview: { sales: '$48,320', rev: '$39,500', units: '3,842', conv: '4.8%' },
+        online: { sales: '$31,940', rev: '$26,070', units: '2,518', conv: '5.1%' },
+        instore: { sales: '$16,380', rev: '$13,430', units: '1,324', conv: '4.2%' }
+      };
+      const segActive = ['bg-white', 'text-[#141517]', 'shadow-[0_1px_2px_rgba(0,0,0,0.06)]', 'group-data-[theme=dark]/app:bg-[#2B2D32]', 'group-data-[theme=dark]/app:text-white'];
+      const segIdle = ['text-[#62666D]', 'hover:text-[#141517]', 'group-data-[theme=dark]/app:text-white/55', 'group-data-[theme=dark]/app:hover:text-white'];
+
+      document.querySelectorAll('[data-dash-channel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.dashChannel;
+          document.querySelectorAll('[data-dash-channel]').forEach((b) => {
+            b.classList.remove(...segActive, ...segIdle);
+            b.classList.add(...(b === btn ? segActive : segIdle));
+          });
+          document.getElementById('dash-kpi-sales').textContent = channelData[key].sales;
+          document.getElementById('dash-kpi-rev').textContent = channelData[key].rev;
+          document.getElementById('dash-kpi-units').textContent = channelData[key].units;
+          document.getElementById('dash-kpi-conv').textContent = channelData[key].conv;
+        });
+      });
+
+      // Dashboard Year Switcher
+      const yearTotals = { '2025': '$314,800 total in 2025', '2026': '$390,000 so far this year' };
+      const yrActive = ['bg-white', 'text-[#141517]', 'shadow-[0_1px_2px_rgba(0,0,0,0.06)]', 'group-data-[theme=dark]/app:bg-white', 'group-data-[theme=dark]/app:text-[#141517]'];
+      const yrIdle = ['text-[#6B7077]', 'hover:text-[#141517]', 'group-data-[theme=dark]/app:text-white/55', 'group-data-[theme=dark]/app:hover:text-white'];
+
+      document.querySelectorAll('[data-dash-year]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-dash-year]').forEach((b) => {
+            b.classList.remove(...yrActive, ...yrIdle);
+            b.classList.add(...(b === btn ? yrActive : yrIdle));
+          });
+          document.getElementById('dash-year-total').textContent = yearTotals[btn.dataset.dashYear];
+        });
+      });
+
+      // Analytics Compare Toggle
+      const compareBtn = document.getElementById('compare-toggle');
+      const compareThumb = document.getElementById('compare-thumb');
+      const prevLine = document.getElementById('analytics-prev-line');
+      compareBtn.addEventListener('click', () => {
+        const isOn = compareBtn.getAttribute('aria-pressed') === 'true';
+        compareBtn.setAttribute('aria-pressed', String(!isOn));
+        compareThumb.classList.toggle('translate-x-[18px]', !isOn);
+        compareThumb.classList.toggle('translate-x-[3px]', isOn);
+        prevLine.classList.toggle('opacity-0', isOn);
+      });
+
+      // Workspace Member Filter
+      const chipActive = ['bg-[#16171A]', 'text-white', 'group-data-[theme=dark]/app:bg-white', 'group-data-[theme=dark]/app:text-[#111214]'];
+      const chipIdle = ['bg-[#EEF0ED]', 'text-[#4B4F56]', 'hover:bg-[#E1E4DF]', 'group-data-[theme=dark]/app:bg-[#26282C]', 'group-data-[theme=dark]/app:text-white/75'];
+
+      document.querySelectorAll('[data-member-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const member = btn.dataset.memberFilter;
+          document.querySelectorAll('[data-member-filter]').forEach((b) => {
+            b.classList.remove(...chipActive, ...chipIdle);
+            b.classList.add(...(b === btn ? chipActive : chipIdle));
+          });
+          document.querySelectorAll('#view-workspace [data-members]').forEach((card) => {
+            const list = card.dataset.members.split(',');
+            const show = member === 'ALL' || list.includes(member);
+            card.classList.toggle('hidden', !show);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
