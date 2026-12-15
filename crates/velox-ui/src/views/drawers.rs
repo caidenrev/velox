@@ -1,66 +1,7 @@
 use dioxus::prelude::*;
-use velox_engine::{
-    log_hub::{LogEntry, ServiceId},
-    runtimes::{BootstrapPhase, DownloadProgress, RuntimeKind},
-};
+use velox_engine::runtimes::{BootstrapPhase, DownloadProgress, RuntimeKind};
 
-fn format_service_tag(id: &ServiceId) -> String {
-    match id {
-        ServiceId::Proxy => "PROXY".into(),
-        ServiceId::MariaDb => "MARIADB".into(),
-        ServiceId::PhpFastCgi => "PHP-CGI".into(),
-        ServiceId::Project(name) => format!("APP:{name}"),
-    }
-}
-
-#[component]
-pub fn LiveLogsDrawer(
-    logs: Vec<LogEntry>,
-    on_refresh: EventHandler<()>,
-    on_close: EventHandler<()>,
-) -> Element {
-    rsx! {
-        div { class: "drawer-backdrop",
-            aside { class: "drawer-panel",
-                div { class: "section-header-inline",
-                    div {
-                        h2 { class: "card-title", "Live Process Logs" }
-                        p { class: "muted-text text-xs", "Ring-buffered stdout & stderr from supervised services" }
-                    }
-                    div { class: "row-actions",
-                        button {
-                            r#type: "button",
-                            class: "btn-outline-pill btn-sm",
-                            onclick: move |_| on_refresh.call(()),
-                            "Refresh"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn-primary-pill btn-sm",
-                            onclick: move |_| on_close.call(()),
-                            "Close"
-                        }
-                    }
-                }
-
-                div { class: "log-console",
-                    if logs.is_empty() {
-                        p { class: "muted-text text-xs", "No process output recorded yet." }
-                    } else {
-                        for (idx, entry) in logs.iter().enumerate() {
-                            div {
-                                key: "{idx}-{entry.timestamp_ms}",
-                                class: if entry.is_stderr { "log-line log-line-err" } else { "log-line" },
-                                span { class: "log-tag", "[{format_service_tag(&entry.source)}]" }
-                                span { "{entry.line}" }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+use crate::views::dashboard::compute_progress_percent;
 
 #[component]
 pub fn RuntimeSetupModal(
@@ -68,93 +9,139 @@ pub fn RuntimeSetupModal(
     mariadb_installed: bool,
     progress: Option<DownloadProgress>,
     on_install: EventHandler<RuntimeKind>,
+    on_install_all: Option<EventHandler<()>>,
     on_close: EventHandler<()>,
 ) -> Element {
     let install_busy = matches!(
         progress.as_ref().map(|p| &p.phase),
         Some(BootstrapPhase::Downloading | BootstrapPhase::Extracting)
     );
-    let progress_text = progress.as_ref().map(|p| {
-        let mb = p.downloaded_bytes as f64 / (1024.0 * 1024.0);
-        let pct = p
-            .total_bytes
-            .filter(|&t| t > 0)
-            .map(|t| format!(" ({:.0}%)", (p.downloaded_bytes as f64 / t as f64) * 100.0))
-            .unwrap_or_default();
-        let target_name = match p.kind {
-            RuntimeKind::Php => "PHP 8.3",
-            RuntimeKind::MariaDb => "MariaDB 11.4",
-        };
-        match &p.phase {
-            BootstrapPhase::Downloading => format!("Downloading {target_name}: {mb:.1} MB{pct}"),
-            BootstrapPhase::Extracting => format!("Extracting {target_name} into isolated bin/…"),
-            BootstrapPhase::Complete => format!("{target_name} installed cleanly!"),
-            BootstrapPhase::Failed(err) => format!("{target_name} setup failed: {err}"),
+    let active_kind = progress.as_ref().map(|p| p.kind);
+    let bar_info = progress.as_ref().and_then(compute_progress_percent);
+
+    let status_note = progress.as_ref().and_then(|p| match &p.phase {
+        BootstrapPhase::Complete => {
+            let name = match p.kind {
+                RuntimeKind::Php => "PHP 8.3",
+                RuntimeKind::MariaDb => "MySQL (MariaDB 11.4)",
+            };
+            Some((false, format!("✓ {name} selesai dipasang dan siap dinyalakan!")))
         }
+        BootstrapPhase::Failed(err) => Some((true, format!("Gagal mengunduh: {err}"))),
+        _ => None,
     });
 
     rsx! {
         div { class: "drawer-backdrop",
             div { class: "modal-card bento-card",
-                div { class: "section-header-inline",
+                div { class: "modal-header-nowrap",
                     div {
-                        h2 { class: "card-title", "1-Click Portable Runtimes" }
+                        h2 { class: "card-title", "Manajemen PHP & MySQL Portable" }
                         p { class: "muted-text text-xs",
-                            "Downloads official portable Windows x64 archives into velox-data/bin/ so you can uninstall XAMPP safely."
+                            "Diunduh resmi & disimpan terpisah di dalam folder Velox (aman dari bentrok XAMPP)."
                         }
                     }
                     button {
                         r#type: "button",
                         class: "btn-outline-pill btn-sm",
                         onclick: move |_| on_close.call(()),
-                        "Done"
+                        "Tutup"
                     }
                 }
 
-                if let Some(text) = progress_text {
-                    div { class: "notice-banner mt-3 tabular-nums", "{text}" }
+                if let Some((pct, label)) = bar_info {
+                    div { class: "progress-box tabular-nums",
+                        div { class: "progress-label-row",
+                            span { "{label}" }
+                            span { "{pct}%" }
+                        }
+                        div { class: "progress-bar-track",
+                            div { class: "progress-bar-fill", style: "width: {pct}%;" }
+                        }
+                    }
+                }
+
+                if let Some((is_err, msg)) = status_note {
+                    div {
+                        class: if is_err { "notice-banner badge-red mt-3" } else { "notice-banner mt-3" },
+                        "{msg}"
+                    }
+                }
+
+                if (!php_installed || !mariadb_installed) && on_install_all.is_some() {
+                    if let Some(handler) = on_install_all {
+                        div { class: "mt-4",
+                            button {
+                                r#type: "button",
+                                class: "btn-primary-pill hero-start-btn",
+                                disabled: install_busy,
+                                onclick: move |_| handler.call(()),
+                                if install_busy {
+                                    "Sedang Memasang Runtime…"
+                                } else {
+                                    "⬇ Install Semua (PHP 8.3 + MySQL) — 1 Klik"
+                                }
+                            }
+                        }
+                    }
                 }
 
                 div { class: "service-list mt-4",
-                    div { class: "service-row",
-                        div {
+                    div { class: "service-row-nowrap",
+                        div { style: "min-width: 0;",
                             div { class: "service-title-line",
-                                span { class: "service-name", "PHP 8.3 NTS (x64 FastCGI)" }
+                                span { class: "service-name", "PHP 8.3 (Windows x64)" }
                                 if php_installed {
-                                    span { class: "badge-green", "Installed" }
+                                    span { class: "badge-green", "✓ Terpasang" }
                                 } else {
-                                    span { class: "badge-amber", "Missing" }
+                                    span { class: "badge-amber", "Belum Ada" }
                                 }
                             }
-                            p { class: "muted-text text-xs", "Includes php.exe, php-cgi.exe, pdo_mysql, openssl, mbstring, curl" }
+                            p { class: "muted-text text-xs",
+                                "Untuk menjalankan tugas PHP & Laravel (sudah aktif pdo_mysql, curl, mbstring, openssl)."
+                            }
                         }
                         button {
                             r#type: "button",
-                            class: "btn-primary-pill btn-sm",
+                            class: if php_installed { "btn-outline-pill btn-sm" } else { "btn-primary-pill btn-sm" },
                             disabled: install_busy,
                             onclick: move |_| on_install.call(RuntimeKind::Php),
-                            if php_installed { "Reinstall PHP" } else { "Download & Install" }
+                            if install_busy && active_kind == Some(RuntimeKind::Php) {
+                                "Memasang…"
+                            } else if php_installed {
+                                "Pasang Ulang"
+                            } else {
+                                "Download & Install"
+                            }
                         }
                     }
 
-                    div { class: "service-row",
-                        div {
+                    div { class: "service-row-nowrap",
+                        div { style: "min-width: 0;",
                             div { class: "service-title-line",
-                                span { class: "service-name", "MariaDB 11.4 Server (x64)" }
+                                span { class: "service-name", "MySQL / MariaDB 11.4 (x64)" }
                                 if mariadb_installed {
-                                    span { class: "badge-green", "Installed" }
+                                    span { class: "badge-green", "✓ Terpasang" }
                                 } else {
-                                    span { class: "badge-amber", "Missing" }
+                                    span { class: "badge-amber", "Belum Ada" }
                                 }
                             }
-                            p { class: "muted-text text-xs", "Includes mysqld.exe, mariadb-admin.exe, mysql.exe & mariadb-dump.exe" }
+                            p { class: "muted-text text-xs",
+                                "Database server kompatibel penuh MySQL lengkap dengan proteksi anti-corrupt."
+                            }
                         }
                         button {
                             r#type: "button",
-                            class: "btn-primary-pill btn-sm",
+                            class: if mariadb_installed { "btn-outline-pill btn-sm" } else { "btn-primary-pill btn-sm" },
                             disabled: install_busy,
                             onclick: move |_| on_install.call(RuntimeKind::MariaDb),
-                            if mariadb_installed { "Reinstall MariaDB" } else { "Download & Install" }
+                            if install_busy && active_kind == Some(RuntimeKind::MariaDb) {
+                                "Memasang…"
+                            } else if mariadb_installed {
+                                "Pasang Ulang"
+                            } else {
+                                "Download & Install"
+                            }
                         }
                     }
                 }

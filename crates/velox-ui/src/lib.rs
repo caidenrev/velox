@@ -4,8 +4,8 @@ pub mod views;
 use dioxus::prelude::*;
 use velox_engine::{
     config::ThemeMode,
+    desktop_actions::ConfigTarget,
     ipc::{EngineSnapshot, IpcClient, IpcRequest, IpcResponse},
-    log_hub::LogEntry,
     runtimes::RuntimeKind,
     supervisor::ServiceState,
 };
@@ -13,7 +13,7 @@ use velox_engine::{
 use components::{FloatingRail, TopHeader};
 use views::{
     dashboard::DashboardView,
-    drawers::{LiveLogsDrawer, RuntimeSetupModal},
+    drawers::RuntimeSetupModal,
     port_doctor::PortDoctorView,
 };
 
@@ -39,29 +39,20 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let client = props.client.clone();
     let mut snapshot = use_signal(|| props.initial_snapshot.clone());
     let mut active_tab = use_signal(|| ActiveTab::Dashboard);
-    let mut logs_open = use_signal(|| false);
     let mut runtimes_open = use_signal(|| false);
-    let mut logs_buf = use_signal(Vec::<LogEntry>::new);
     let mut status_banner = use_signal(|| None::<String>);
     let mut is_busy = use_signal(|| false);
 
-    // Background polling ticker refreshing snapshot (and live logs while drawer is open).
+    // Poll snapshot every 1.2s so download progress bars & Live Console Logs feel smooth and real-time.
     {
         let poll_client = client.clone();
         use_future(move || {
             let poll_client = poll_client.clone();
             async move {
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
                     if let Ok(fresh) = poll_client.get_snapshot().await {
                         snapshot.set(fresh);
-                    }
-                    if *logs_open.read() {
-                        if let Ok(IpcResponse::Logs(entries)) =
-                            poll_client.call(IpcRequest::RecentLogs(None)).await
-                        {
-                            logs_buf.set(entries);
-                        }
                     }
                 }
             }
@@ -74,14 +65,8 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         ThemeMode::Dark => "dark",
     };
 
-    let running_services = [
-        &snap.php_state,
-        &snap.mariadb_state,
-        &snap.proxy_state,
-    ]
-    .into_iter()
-    .filter(|s| matches!(s, ServiceState::Running { .. }))
-    .count();
+    let maria_running = matches!(snap.mariadb_state, ServiceState::Running { .. });
+    let running_services = usize::from(snap.web_running) + usize::from(maria_running);
     let any_running = running_services > 0;
     let conflict_count = snap.ports.iter().filter(|p| p.conflict).count();
 
@@ -99,14 +84,27 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    // Start All / Stop All: if neither PHP nor MySQL is installed, open setup modal gracefully instead of throwing raw error!
     let client_toggle_all = client.clone();
-    let on_toggle_all_services = move |_| {
+    let on_toggle_all_services = move || {
         if *is_busy.read() {
             return;
         }
+        let cur = snapshot.read().clone();
+        let cur_running =
+            cur.web_running || matches!(cur.mariadb_state, ServiceState::Running { .. });
+        if !cur_running && !cur.php_installed && !cur.mariadb_installed {
+            runtimes_open.set(true);
+            status_banner.set(Some(
+                "Pasang PHP & MySQL portable terlebih dahulu (1 klik), lalu klik Start All."
+                    .into(),
+            ));
+            return;
+        }
+
         is_busy.set(true);
         let c = client_toggle_all.clone();
-        let req = if any_running {
+        let req = if cur_running {
             IpcRequest::StopAllServices
         } else {
             IpcRequest::StartCoreServices
@@ -124,12 +122,49 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
-    let client_logs = client.clone();
-    let fetch_logs = move || {
-        let c = client_logs.clone();
+    let client_web = client.clone();
+    let on_toggle_web = move |_| {
+        let c = client_web.clone();
+        let is_on = snapshot.read().web_running;
+        let req = if is_on {
+            IpcRequest::StopWebServer
+        } else {
+            IpcRequest::StartWebServer
+        };
         spawn(async move {
-            if let Ok(IpcResponse::Logs(entries)) = c.call(IpcRequest::RecentLogs(None)).await {
-                logs_buf.set(entries);
+            match c.call(req).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(None);
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_maria = client.clone();
+    let on_toggle_mariadb = move |_| {
+        let cur = snapshot.read().clone();
+        if !cur.mariadb_installed {
+            runtimes_open.set(true);
+            return;
+        }
+        let is_on = matches!(cur.mariadb_state, ServiceState::Running { .. });
+        let req = if is_on {
+            IpcRequest::StopMariaDb
+        } else {
+            IpcRequest::StartMariaDb
+        };
+        let c = client_maria.clone();
+        spawn(async move {
+            match c.call(req).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(None);
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
             }
         });
     };
@@ -145,6 +180,56 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_install_all = client.clone();
+    let trigger_install_all = move |_| {
+        let c = client_install_all.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::InstallAllRuntimes).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_web = client.clone();
+    let trigger_open_web = move |_| {
+        let c = client_open_web.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenWebBrowser).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_www = client.clone();
+    let trigger_open_www = move || {
+        let c = client_open_www.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenWwwFolder).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_term = client.clone();
+    let trigger_open_term = move |_| {
+        let c = client_open_term.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenTerminal).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_cfg = client.clone();
+    let trigger_open_cfg = move |target: ConfigTarget| {
+        let c = client_open_cfg.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenConfigFile(target)).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
     let client_shift = client.clone();
     let trigger_shift = move |_| {
         let c = client_shift.clone();
@@ -152,7 +237,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
             match c.call(IpcRequest::ShiftMariaDbPort).await {
                 Ok(IpcResponse::PortShifted(new_port)) => {
                     status_banner.set(Some(format!(
-                        "MariaDB shifted cleanly to free port :{new_port}"
+                        "Port MySQL berhasil dipindah ke :{new_port}"
                     )));
                     if let Ok(s) = c.get_snapshot().await {
                         snapshot.set(s);
@@ -170,7 +255,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         spawn(async move {
             match c.call(IpcRequest::KillPortPid(pid)).await {
                 Ok(IpcResponse::Snapshot(s)) => {
-                    status_banner.set(Some(format!("Terminated conflicting PID {pid}")));
+                    status_banner.set(Some(format!("Proses bentrok (PID {pid}) berhasil dihentikan.")));
                     snapshot.set(s);
                 }
                 Ok(_) => {}
@@ -189,6 +274,11 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let mut toggle_all_header = on_toggle_all_services.clone();
+    let mut toggle_all_panel = on_toggle_all_services.clone();
+    let open_www_rail = trigger_open_www.clone();
+    let open_www_panel = trigger_open_www.clone();
+
     rsx! {
         div {
             id: "app",
@@ -198,20 +288,10 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
             FloatingRail {
                 active_tab: *active_tab.read(),
-                logs_open: *logs_open.read(),
                 runtimes_open: *runtimes_open.read(),
                 theme: snap.settings.theme,
                 on_select_tab: move |t| active_tab.set(t),
-                on_toggle_logs: {
-                    let fetch_logs = fetch_logs.clone();
-                    move |_| {
-                        let next = !*logs_open.read();
-                        logs_open.set(next);
-                        if next {
-                            fetch_logs();
-                        }
-                    }
-                },
+                on_open_www: move |_| open_www_rail(),
                 on_toggle_runtimes: move |_| {
                     let next = !*runtimes_open.read();
                     runtimes_open.set(next);
@@ -226,28 +306,36 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     conflict_count,
                     any_running,
                     on_select_tab: move |t| active_tab.set(t),
-                    on_toggle_all_services,
+                    on_toggle_all_services: move |_| toggle_all_header(),
                 }
 
                 if let Some(msg) = status_banner.read().clone() {
-                    div { class: "notice-banner", "{msg}" }
+                    div { class: "notice-banner",
+                        span { "{msg}" }
+                        button {
+                            r#type: "button",
+                            class: "btn-outline-pill btn-sm",
+                            onclick: move |_| status_banner.set(None),
+                            "✕"
+                        }
+                    }
                 }
 
                 match *active_tab.read() {
                     ActiveTab::Dashboard => rsx! {
                         DashboardView {
                             snapshot: snap.clone(),
+                            any_running,
+                            on_toggle_all: move |_| toggle_all_panel(),
+                            on_toggle_web,
+                            on_toggle_mariadb,
+                            on_open_web: trigger_open_web,
+                            on_open_www: move |_| open_www_panel(),
+                            on_open_terminal: trigger_open_term,
+                            on_open_config: trigger_open_cfg,
                             on_open_runtimes: move |_| runtimes_open.set(true),
-                            on_open_logs: {
-                                let fetch_logs = fetch_logs.clone();
-                                move |_| {
-                                    logs_open.set(true);
-                                    fetch_logs();
-                                }
-                            },
+                            on_install_all: trigger_install_all.clone(),
                             on_navigate: move |t| active_tab.set(t),
-                            on_install_runtime: trigger_install.clone(),
-                            on_shift_mariadb_port: trigger_shift.clone(),
                         }
                     },
                     ActiveTab::PortDoctor => rsx! {
@@ -256,38 +344,27 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             mariadb_port: snap.settings.mariadb_port,
                             on_refresh: trigger_rescan,
                             on_kill_pid: trigger_kill,
-                            on_shift_mariadb: trigger_shift.clone(),
+                            on_shift_mariadb: trigger_shift,
                         }
                     },
                     ActiveTab::Projects => rsx! {
                         MilestonePreviewCard {
-                            title: "Projects (.test Auto-Router & On-Demand Sleep/Wake)",
-                            subtitle: "Sprint 2 connects pure-Rust *.test HTTPS reverse proxy, PHP/Laravel FastCGI, Next.js sleep/wake, and .env Sync into this Kanban board.",
+                            title: "Projects (Auto-Domain .test & Sleep Mode Next.js)",
+                            subtitle: "Untuk sekarang kamu sudah bisa langsung menaruh folder project PHP/HTML di Explorer (www) dan membukanya lewat http://localhost. Di Sprint 2, tab ini otomatis memberi domain cantik (*.test + HTTPS) dan Sleep Mode hemat RAM untuk project Next.js/React & Laravel.",
                         }
                     },
                     ActiveTab::ApiTester => rsx! {
                         MilestonePreviewCard {
-                            title: "Smart Mini-Postman (CORS-Free API Tester)",
-                            subtitle: "Sprint 3 wires Laravel artisan route:list & Next.js app/api auto-discovery with native Rust reqwest collections.",
+                            title: "API Tester (Smart Mini-Postman Bawaan)",
+                            subtitle: "Hadir di Sprint 3 — otomatis membaca daftar endpoint API dari project Laravel & Next.js kamu untuk langsung ditest tanpa buka Postman.",
                         }
                     },
                     ActiveTab::Database => rsx! {
                         MilestonePreviewCard {
-                            title: "Quick Database Viewer (Native MariaDB Studio)",
-                            subtitle: "Sprint 4 unlocks native sqlx paginated row CRUD, SQL query runner, and streaming .sql import/export.",
+                            title: "Database Manager (Pengganti phpMyAdmin)",
+                            subtitle: "Hadir di Sprint 4 — buat database 1 klik, lihat & edit isi tabel MySQL, jalankan SQL query, dan import/export file .sql langsung di dalam aplikasi.",
                         }
                     },
-                }
-            }
-
-            if *logs_open.read() {
-                LiveLogsDrawer {
-                    logs: logs_buf.read().clone(),
-                    on_refresh: {
-                        let fetch_logs = fetch_logs.clone();
-                        move |_| fetch_logs()
-                    },
-                    on_close: move |_| logs_open.set(false),
                 }
             }
 
@@ -297,6 +374,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     mariadb_installed: snap.mariadb_installed,
                     progress: snap.download_progress.clone(),
                     on_install: trigger_install,
+                    on_install_all: Some(EventHandler::new(trigger_install_all)),
                     on_close: move |_| runtimes_open.set(false),
                 }
             }
@@ -325,6 +403,10 @@ mod tests {
     fn sample_snapshot() -> EngineSnapshot {
         EngineSnapshot {
             settings: AppSettings::default(),
+            www_dir: std::path::PathBuf::from("D:\\velox-data\\www"),
+            web_running: false,
+            web_bound_port: None,
+            daemon_pid: 4242,
             php_installed: false,
             mariadb_installed: false,
             php_state: ServiceState::Stopped,
@@ -333,7 +415,68 @@ mod tests {
             daemon_memory_bytes: 14 * 1024 * 1024,
             ports: Vec::new(),
             download_progress: None,
+            recent_logs: Vec::new(),
         }
+    }
+
+    #[test]
+    fn renders_control_panel_with_xampp_services_laragon_actions_and_live_console() {
+        let props = StudioAppProps {
+            client: IpcClient::new(54321, "test-token".into()),
+            initial_snapshot: sample_snapshot(),
+        };
+
+        let mut vdom = VirtualDom::new_with_props(StudioAppHost, props);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+
+        assert!(html.contains("data-theme=\"light\""));
+        assert!(html.contains("bg-[#F3F4F2]"));
+        assert!(html.contains("Control Panel"));
+        assert!(html.contains("Projects"));
+        assert!(html.contains("API Tester"));
+        assert!(html.contains("Database"));
+        assert!(html.contains("Netstat"));
+        assert!(html.contains("Start All"));
+        assert!(html.contains("Web Server"));
+        assert!(html.contains("MySQL"));
+        assert!(html.contains("Explorer (www)"));
+        assert!(html.contains("Terminal"));
+        assert!(html.contains("Live Console Log"));
+        assert!(!html.contains("Rust Daemon RAM"));
+        assert!(!html.contains("Environment Readiness"));
+        assert!(!html.contains("Start Core"));
+    }
+
+    #[test]
+    fn renders_visual_progress_bar_percentage_in_runtime_modal() {
+        use velox_engine::runtimes::{BootstrapPhase, DownloadProgress};
+
+        #[component]
+        fn ProgressHarness() -> Element {
+            rsx! {
+                RuntimeSetupModal {
+                    php_installed: false,
+                    mariadb_installed: false,
+                    progress: Some(DownloadProgress {
+                        kind: RuntimeKind::MariaDb,
+                        downloaded_bytes: 1024,
+                        total_bytes: Some(4096),
+                        phase: BootstrapPhase::Downloading,
+                    }),
+                    on_install: move |_| {},
+                    on_install_all: None,
+                    on_close: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(ProgressHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("progress-bar-fill"));
+        assert!(html.contains("width: 25%"));
+        assert!(html.contains("disabled"));
     }
 
     #[test]
@@ -347,26 +490,6 @@ mod tests {
         assert!((x100 - 204.48).abs() < 0.1);
         assert!((y100 - 171.0).abs() < 0.1);
         assert_eq!(large100, 1);
-    }
-
-    #[test]
-    fn renders_studio_shell_with_monochrome_bento_tokens_and_nav_tabs() {
-        let props = StudioAppProps {
-            client: IpcClient::new(54321, "test-token".into()),
-            initial_snapshot: sample_snapshot(),
-        };
-
-        let mut vdom = VirtualDom::new_with_props(StudioAppHost, props);
-        vdom.rebuild_in_place();
-        let html = dioxus_ssr::render(&vdom);
-
-        assert!(html.contains("data-theme=\"light\""));
-        assert!(html.contains("bg-[#F3F4F2]"));
-        assert!(html.contains("Dashboard"));
-        assert!(html.contains("Projects"));
-        assert!(html.contains("API Tester"));
-        assert!(html.contains("Database"));
-        assert!(html.contains("Port Doctor"));
     }
 
     #[test]
@@ -402,40 +525,6 @@ mod tests {
         vdom.rebuild_in_place();
         let html = dioxus_ssr::render(&vdom);
         assert!(html.contains("Kill PID 4567"));
-        assert!(
-            html.contains(">Shift Port<"),
-            "MariaDB conflict row with PID > 4 must still render inline Shift Port action, got: {html}"
-        );
-    }
-
-    #[test]
-    fn disables_install_buttons_while_bootstrap_in_progress() {
-        use velox_engine::runtimes::{BootstrapPhase, DownloadProgress};
-
-        #[component]
-        fn ModalHarness() -> Element {
-            rsx! {
-                RuntimeSetupModal {
-                    php_installed: false,
-                    mariadb_installed: false,
-                    progress: Some(DownloadProgress {
-                        kind: RuntimeKind::Php,
-                        downloaded_bytes: 1024,
-                        total_bytes: Some(4096),
-                        phase: BootstrapPhase::Downloading,
-                    }),
-                    on_install: move |_| {},
-                    on_close: move |_| {},
-                }
-            }
-        }
-
-        let mut vdom = VirtualDom::new(ModalHarness);
-        vdom.rebuild_in_place();
-        let html = dioxus_ssr::render(&vdom);
-        assert!(
-            html.contains("disabled"),
-            "RuntimeSetupModal must disable install buttons while download/extract is active, got: {html}"
-        );
+        assert!(html.contains(">Shift Port<"));
     }
 }

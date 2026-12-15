@@ -3,9 +3,6 @@ use velox_engine::config::ThemeMode;
 
 use crate::ActiveTab;
 
-/// Computes the `(x, y)` SVG endpoint and `large_arc_flag` (`0` or `1`) for the
-/// 240-degree radial gauge from `ui-sample.html` (center `(130, 128)`, radius `86`,
-/// sweeping clockwise from `150°` at score `0` to `390°` (`30°`) at score `100`).
 pub fn score_to_arc_endpoint(score_0_to_100: u8) -> (f32, f32, u8) {
     let clamped = score_0_to_100.min(100) as f32;
     let sweep_deg = (clamped / 100.0) * 240.0;
@@ -22,25 +19,24 @@ pub fn score_to_arc_endpoint(score_0_to_100: u8) -> (f32, f32, u8) {
 #[component]
 pub fn FloatingRail(
     active_tab: ActiveTab,
-    logs_open: bool,
     runtimes_open: bool,
     theme: ThemeMode,
     on_select_tab: EventHandler<ActiveTab>,
-    on_toggle_logs: EventHandler<()>,
+    on_open_www: EventHandler<()>,
     on_toggle_runtimes: EventHandler<()>,
     on_toggle_theme: EventHandler<()>,
 ) -> Element {
-    let overview_cls = if active_tab == ActiveTab::Dashboard && !logs_open && !runtimes_open {
+    let cp_cls = if active_tab == ActiveTab::Dashboard && !runtimes_open {
         "rail-btn rail-btn-active"
     } else {
         "rail-btn"
     };
-    let projects_cls = if active_tab == ActiveTab::Projects {
+    let db_cls = if active_tab == ActiveTab::Database {
         "rail-btn rail-btn-active"
     } else {
         "rail-btn"
     };
-    let logs_cls = if logs_open {
+    let api_cls = if active_tab == ActiveTab::ApiTester {
         "rail-btn rail-btn-active"
     } else {
         "rail-btn"
@@ -53,14 +49,14 @@ pub fn FloatingRail(
 
     rsx! {
         aside {
-            aria_label: "Workspace navigation",
+            aria_label: "Quick rail",
             class: "velox-rail",
 
             button {
                 r#type: "button",
-                title: "Overview",
-                aria_label: "Dashboard overview",
-                class: "{overview_cls}",
+                title: "Control Panel",
+                aria_label: "Control Panel",
+                class: "{cp_cls}",
                 onclick: move |_| on_select_tab.call(ActiveTab::Dashboard),
                 svg {
                     class: "icon-17",
@@ -79,10 +75,10 @@ pub fn FloatingRail(
 
             button {
                 r#type: "button",
-                title: "Projects Board",
-                aria_label: "Projects Board",
-                class: "{projects_cls}",
-                onclick: move |_| on_select_tab.call(ActiveTab::Projects),
+                title: "Buka Folder www (Explorer)",
+                aria_label: "Open www folder",
+                class: "rail-btn",
+                onclick: move |_| on_open_www.call(()),
                 svg {
                     class: "icon-17",
                     view_box: "0 0 24 24",
@@ -91,18 +87,16 @@ pub fn FloatingRail(
                     stroke_width: "1.9",
                     stroke_linecap: "round",
                     stroke_linejoin: "round",
-                    rect { x: "3", y: "4", width: "18", height: "16", rx: "2.5" }
-                    path { d: "M9 4v16" }
-                    path { d: "M15 4v10" }
+                    path { d: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" }
                 }
             }
 
             button {
                 r#type: "button",
-                title: "Live Logs",
-                aria_label: "Live Logs",
-                class: "{logs_cls}",
-                onclick: move |_| on_toggle_logs.call(()),
+                title: "Database",
+                aria_label: "Database",
+                class: "{db_cls}",
+                onclick: move |_| on_select_tab.call(ActiveTab::Database),
                 svg {
                     class: "icon-17",
                     view_box: "0 0 24 24",
@@ -111,15 +105,34 @@ pub fn FloatingRail(
                     stroke_width: "1.9",
                     stroke_linecap: "round",
                     stroke_linejoin: "round",
-                    polyline { points: "4 17 10 11 4 5" }
-                    line { x1: "12", y1: "19", x2: "20", y2: "19" }
+                    ellipse { cx: "12", cy: "5", rx: "9", ry: "3" }
+                    path { d: "M3 5V19A9 3 0 0 0 21 19V5" }
+                    path { d: "M3 12A9 3 0 0 0 21 12" }
                 }
             }
 
             button {
                 r#type: "button",
-                title: "Runtimes & 1-Click Setup",
-                aria_label: "Runtimes and Settings",
+                title: "API Tester (Mini-Postman)",
+                aria_label: "API Tester",
+                class: "{api_cls}",
+                onclick: move |_| on_select_tab.call(ActiveTab::ApiTester),
+                svg {
+                    class: "icon-17",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "1.9",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                    path { d: "M13 2L3 14h9l-1 8 10-12h-9l1-8z" }
+                }
+            }
+
+            button {
+                r#type: "button",
+                title: "Install / Pengaturan PHP & MySQL",
+                aria_label: "Runtimes Setup",
                 class: "{runtimes_cls}",
                 onclick: move |_| on_toggle_runtimes.call(()),
                 svg {
@@ -141,7 +154,7 @@ pub fn FloatingRail(
 
             button {
                 r#type: "button",
-                title: "Toggle Light / Dark Theme",
+                title: "Ganti Tema Light / Dark",
                 aria_label: "Toggle theme",
                 class: "rail-btn",
                 onclick: move |_| on_toggle_theme.call(()),
@@ -215,7 +228,7 @@ pub fn TopHeader(
                         path { d: "M13 2L4 14h7l-1 8 9-12h-7l1-8z" }
                     }
                 }
-                span { class: "brand-name", "Velox Studio" }
+                span { class: "brand-name", "Velox" }
             }
 
             nav {
@@ -225,14 +238,13 @@ pub fn TopHeader(
                     r#type: "button",
                     class: "{tab_cls(ActiveTab::Dashboard)}",
                     onclick: move |_| on_select_tab.call(ActiveTab::Dashboard),
-                    "Dashboard"
+                    "Control Panel"
                 }
                 button {
                     r#type: "button",
                     class: "{tab_cls(ActiveTab::Projects)}",
                     onclick: move |_| on_select_tab.call(ActiveTab::Projects),
-                    span { "Projects" }
-                    span { class: "pill-count tabular-nums", "0" }
+                    "Projects"
                 }
                 button {
                     r#type: "button",
@@ -250,7 +262,7 @@ pub fn TopHeader(
                     r#type: "button",
                     class: "{tab_cls(ActiveTab::PortDoctor)}",
                     onclick: move |_| on_select_tab.call(ActiveTab::PortDoctor),
-                    span { "Port Doctor" }
+                    span { "Netstat" }
                     if conflict_count > 0 {
                         span { class: "pill-count pill-count-alert tabular-nums", "{conflict_count}" }
                     }
@@ -262,18 +274,21 @@ pub fn TopHeader(
                     span {
                         class: if running_services > 0 { "status-dot status-dot-green" } else { "status-dot status-dot-muted" }
                     }
-                    span { class: "font-semibold tabular-nums", "{running_services}" }
-                    span { class: "muted-text", "services live" }
+                    if running_services > 0 {
+                        span { class: "font-semibold tabular-nums", "{running_services} Running" }
+                    } else {
+                        span { class: "muted-text", "Stopped" }
+                    }
                 }
 
                 button {
                     r#type: "button",
-                    class: "btn-primary-pill",
+                    class: if any_running { "btn-stop-pill" } else { "btn-primary-pill" },
                     onclick: move |_| on_toggle_all_services.call(()),
                     if any_running {
-                        "Stop All"
+                        "■ Stop All"
                     } else {
-                        "Start Core"
+                        "▶ Start All"
                     }
                 }
             }

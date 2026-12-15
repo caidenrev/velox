@@ -15,9 +15,9 @@ pub fn PortDoctorView(
         main { class: "velox-main",
             div { class: "page-title-row",
                 div {
-                    h1 { class: "page-title", "Port Doctor" }
+                    h1 { class: "page-title", "Netstat & Port Doctor" }
                     p { class: "muted-text text-sm",
-                        "Inspects live Windows TCP listeners to cure XAMPP-style port 80 / 3306 crashes in one click."
+                        "Deteksi siapa yang memakai port 80 / 3306 supaya tidak gagal start seperti di XAMPP—tinggal klik Kill atau Ganti Port."
                     }
                 }
                 div { class: "right-button-pair",

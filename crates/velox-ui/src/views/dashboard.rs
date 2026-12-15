@@ -1,388 +1,445 @@
 use dioxus::prelude::*;
-use velox_engine::{ipc::EngineSnapshot, runtimes::RuntimeKind, supervisor::ServiceState};
+use velox_engine::{
+    desktop_actions::ConfigTarget,
+    ipc::EngineSnapshot,
+    log_hub::{LogEntry, ServiceId},
+    runtimes::{BootstrapPhase, DownloadProgress, RuntimeKind},
+    supervisor::ServiceState,
+};
 
-use crate::{components::score_to_arc_endpoint, ActiveTab};
+use crate::ActiveTab;
 
-fn format_megabytes(bytes: u64) -> String {
-    if bytes == 0 {
-        return "12.4 MB".to_string();
-    }
-    let mb = bytes as f64 / (1024.0 * 1024.0);
-    format!("{mb:.1} MB")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFilter {
+    All,
+    Web,
+    Mysql,
 }
 
-fn state_badge_text(installed: bool, state: &ServiceState) -> (&'static str, &'static str) {
-    if !installed {
-        return ("Not installed", "badge-amber");
+fn format_clock_hms(timestamp_ms: u64) -> String {
+    let total_secs = (timestamp_ms / 1000) % 86400;
+    // Offset +7 WIB local display convenience
+    let local_secs = (total_secs + 7 * 3600) % 86400;
+    let h = local_secs / 3600;
+    let m = (local_secs % 3600) / 60;
+    let s = local_secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+fn format_log_tag(id: &ServiceId) -> &'static str {
+    match id {
+        ServiceId::Proxy => "Web",
+        ServiceId::PhpFastCgi => "PHP",
+        ServiceId::MariaDb => "MySQL",
+        ServiceId::Project(_) => "App",
     }
-    match state {
-        ServiceState::Running { .. } => ("Running", "badge-green"),
-        ServiceState::Starting => ("Starting…", "badge-amber"),
-        ServiceState::Stopping => ("Stopping…", "badge-amber"),
-        ServiceState::Stopped => ("Ready (Stopped)", "badge-neutral"),
-        ServiceState::Failed(_) => ("Failed", "badge-red"),
+}
+
+fn matches_log_filter(entry: &LogEntry, filter: LogFilter) -> bool {
+    match filter {
+        LogFilter::All => true,
+        LogFilter::Web => matches!(entry.source, ServiceId::Proxy | ServiceId::PhpFastCgi),
+        LogFilter::Mysql => matches!(entry.source, ServiceId::MariaDb),
+    }
+}
+
+pub fn compute_progress_percent(p: &DownloadProgress) -> Option<(u8, String)> {
+    let target = match p.kind {
+        RuntimeKind::Php => "PHP 8.3",
+        RuntimeKind::MariaDb => "MySQL (MariaDB 11.4)",
+    };
+    let dl_mb = p.downloaded_bytes as f64 / (1024.0 * 1024.0);
+    match &p.phase {
+        BootstrapPhase::Downloading => {
+            if let Some(total) = p.total_bytes.filter(|&t| t > 0) {
+                let pct = ((p.downloaded_bytes as f64 / total as f64) * 100.0)
+                    .clamp(1.0, 99.0) as u8;
+                let tot_mb = total as f64 / (1024.0 * 1024.0);
+                Some((
+                    pct,
+                    format!("Mengunduh {target}: {dl_mb:.1} / {tot_mb:.1} MB ({pct}%)"),
+                ))
+            } else {
+                Some((35, format!("Mengunduh {target}: {dl_mb:.1} MB…")))
+            }
+        }
+        BootstrapPhase::Extracting => {
+            Some((96, format!("Mengekstrak {target} ke folder portable…")))
+        }
+        BootstrapPhase::Complete => None,
+        BootstrapPhase::Failed(_) => None,
     }
 }
 
 #[component]
 pub fn DashboardView(
     snapshot: EngineSnapshot,
+    any_running: bool,
+    on_toggle_all: EventHandler<()>,
+    on_toggle_web: EventHandler<()>,
+    on_toggle_mariadb: EventHandler<()>,
+    on_open_web: EventHandler<()>,
+    on_open_www: EventHandler<()>,
+    on_open_terminal: EventHandler<()>,
+    on_open_config: EventHandler<ConfigTarget>,
     on_open_runtimes: EventHandler<()>,
-    on_open_logs: EventHandler<()>,
+    on_install_all: EventHandler<()>,
     on_navigate: EventHandler<ActiveTab>,
-    on_install_runtime: EventHandler<RuntimeKind>,
-    on_shift_mariadb_port: EventHandler<()>,
 ) -> Element {
+    let mut log_filter = use_signal(|| LogFilter::All);
+
+    let needs_setup = !snapshot.php_installed || !snapshot.mariadb_installed;
+    let active_progress = snapshot
+        .download_progress
+        .as_ref()
+        .and_then(compute_progress_percent);
+    let install_busy = active_progress.is_some();
+
+    let web_port = snapshot
+        .web_bound_port
+        .unwrap_or(snapshot.settings.http_port);
+    let web_pid_str = if snapshot.web_running {
+        match snapshot.php_state {
+            ServiceState::Running { pid } => format!("{pid}"),
+            _ => format!("{}", snapshot.daemon_pid),
+        }
+    } else {
+        "—".to_string()
+    };
+
+    let (maria_running, maria_pid_str, maria_badge_text, maria_badge_cls) =
+        if !snapshot.mariadb_installed {
+            (false, "—".to_string(), "Belum Terpasang", "badge-amber")
+        } else {
+            match &snapshot.mariadb_state {
+                ServiceState::Running { pid } => (true, format!("{pid}"), "● Running", "badge-green"),
+                ServiceState::Starting => (false, "…".to_string(), "Starting…", "badge-amber"),
+                ServiceState::Stopping => (false, "…".to_string(), "Stopping…", "badge-amber"),
+                ServiceState::Stopped => (false, "—".to_string(), "Stopped", "badge-neutral"),
+                ServiceState::Failed(_) => (false, "—".to_string(), "Error (Cek Log)", "badge-red"),
+            }
+        };
+
     let conflict_count = snapshot.ports.iter().filter(|p| p.conflict).count();
-    let installed_count =
-        usize::from(snapshot.php_installed) + usize::from(snapshot.mariadb_installed);
+    let www_display = snapshot.www_dir.display().to_string();
 
-    let mut health_score: i32 = 100;
-    health_score -= (conflict_count as i32) * 18;
-    if !snapshot.php_installed {
-        health_score -= 10;
-    }
-    if !snapshot.mariadb_installed {
-        health_score -= 10;
-    }
-    let score_u8 = health_score.clamp(20, 100) as u8;
-    let (arc_x, arc_y, large_arc) = score_to_arc_endpoint(score_u8);
-    let arc_path = format!("M 55.52 171 A 86 86 0 {large_arc} 1 {arc_x:.2} {arc_y:.2}");
-
-    let ram_label = format_megabytes(snapshot.daemon_memory_bytes);
-    let (php_label, php_cls) = state_badge_text(snapshot.php_installed, &snapshot.php_state);
-    let (maria_label, maria_cls) =
-        state_badge_text(snapshot.mariadb_installed, &snapshot.mariadb_state);
+    let filtered_logs: Vec<LogEntry> = snapshot
+        .recent_logs
+        .iter()
+        .filter(|e| matches_log_filter(e, *log_filter.read()))
+        .cloned()
+        .collect();
 
     rsx! {
         main { class: "velox-main",
-            div { class: "page-title-row",
-                h1 { class: "page-title", "Dashboard" }
-                div { class: "sub-pill-badge",
-                    span { class: "status-dot status-dot-green" }
-                    span { class: "font-semibold", "Tray Mode Ready" }
-                    span { class: "muted-text", "· 0 MB UI when closed" }
-                }
-            }
 
-            div { class: "sub-controls-row",
-                div { class: "segmented-group",
-                    button { r#type: "button", class: "seg-btn seg-btn-active", "Overview" }
-                    button {
-                        r#type: "button",
-                        class: "seg-btn",
-                        onclick: move |_| on_navigate.call(ActiveTab::Projects),
-                        "Next.js / React"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "seg-btn",
-                        onclick: move |_| on_navigate.call(ActiveTab::Projects),
-                        "PHP / Laravel"
-                    }
-                }
-
-                div { class: "right-button-pair",
-                    button {
-                        r#type: "button",
-                        class: "btn-outline-pill",
-                        onclick: move |_| on_open_logs.call(()),
-                        "Live Logs"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "btn-primary-pill",
-                        onclick: move |_| on_open_runtimes.call(()),
-                        "1-Click Runtime Setup"
-                    }
-                }
-            }
-
-            // 4 Bento KPI Cards Grid (matching ui-sample.html)
-            section {
-                aria_label: "Key engine metrics",
-                class: "kpi-grid-4",
-
-                // KPI 1: Featured Dark Obsidian Card
-                article { class: "bento-card bento-card-dark",
-                    div { class: "card-head",
-                        h2 { class: "card-label-dark", "Rust Daemon RAM" }
-                        span { class: "info-circle-dark", title: "Background Rust engine footprint", "i" }
-                    }
-                    div { class: "card-metric-row",
-                        div {
-                            p { class: "kpi-value-dark tabular-nums", "{ram_label}" }
-                            div { class: "kpi-sub-row",
-                                span { class: "badge-dark-green", "Pure Rust" }
-                                span { class: "muted-dark", "WebView unloads in tray" }
+            // Top 1-Click Onboarding Strip (only visible until PHP & MySQL are both installed)
+            if needs_setup || active_progress.is_some() {
+                div { class: "setup-strip",
+                    div { style: "flex: 1; min-width: 0;",
+                        div { class: "service-title-line",
+                            span { class: "font-semibold", "Langkah Awal: Pasang PHP & MySQL Portable" }
+                            if !snapshot.php_installed {
+                                span { class: "badge-amber", "PHP 8.3 Belum Ada" }
+                            }
+                            if !snapshot.mariadb_installed {
+                                span { class: "badge-amber", "MySQL Belum Ada" }
                             }
                         }
-                        svg { class: "mini-bars-svg", view_box: "0 0 54 48",
-                            rect { x: "2", y: "28", width: "7", height: "20", rx: "3", fill: "rgba(255,255,255,0.18)" }
-                            rect { x: "13", y: "21", width: "7", height: "27", rx: "3", fill: "rgba(255,255,255,0.24)" }
-                            rect { x: "24", y: "25", width: "7", height: "23", rx: "3", fill: "rgba(255,255,255,0.30)" }
-                            rect { x: "35", y: "14", width: "7", height: "34", rx: "3", fill: "rgba(255,255,255,0.48)" }
-                            rect { x: "46", y: "6", width: "7", height: "42", rx: "3", fill: "#FFFFFF" }
+                        if let Some((pct, label)) = &active_progress {
+                            div { style: "margin-top: 10px;",
+                                div { class: "progress-label-row tabular-nums",
+                                    span { "{label}" }
+                                    span { "{pct}%" }
+                                }
+                                div { class: "progress-bar-track",
+                                    div { class: "progress-bar-fill", style: "width: {pct}%;" }
+                                }
+                            }
+                        } else {
+                            p { class: "text-xs", style: "color: rgba(255,255,255,0.68);",
+                                "Klik 1 tombol di kanan untuk mengunduh PHP 8.3 & MySQL (MariaDB) otomatis—tanpa setting manual."
+                            }
                         }
                     }
-                    div { class: "card-foot",
+
+                    div { class: "row-actions",
                         button {
                             r#type: "button",
-                            class: "link-subtle-dark",
-                            onclick: move |_| on_open_logs.call(()),
-                            "Inspect process logs →"
-                        }
-                    }
-                }
-
-                // KPI 2: Core Runtimes (White Card)
-                article { class: "bento-card",
-                    div { class: "card-head",
-                        h2 { class: "card-label", "Portable Runtimes" }
-                        span { class: "info-circle", title: "Isolated bin/php & bin/mariadb", "i" }
-                    }
-                    div { class: "card-metric-row",
-                        div {
-                            p { class: "kpi-value tabular-nums", "{installed_count} / 2" }
-                            div { class: "kpi-sub-row",
-                                span { class: "badge-green", "Isolated bin/" }
-                                span { class: "muted-text", "PHP 8.3 & MariaDB 11.4" }
-                            }
-                        }
-                        svg { class: "sparkline-svg", view_box: "0 0 76 44", fill: "none",
-                            path {
-                                d: "M3 36 C12 34, 15 26, 24 27 C33 28, 36 18, 46 19 C56 20, 60 11, 70 8",
-                                stroke: "currentColor",
-                                stroke_width: "2.1",
-                                stroke_linecap: "round"
-                            }
-                            circle { cx: "70", cy: "8", r: "3", fill: "currentColor" }
-                        }
-                    }
-                    div { class: "card-foot",
-                        button {
-                            r#type: "button",
-                            class: "link-subtle",
+                            class: "btn-outline-pill btn-sm",
                             onclick: move |_| on_open_runtimes.call(()),
-                            "Manage portable binaries →"
+                            "Detail"
                         }
-                    }
-                }
-
-                // KPI 3: Hybrid .test Sites (White Card + Ring)
-                article { class: "bento-card",
-                    div { class: "card-head",
-                        h2 { class: "card-label", "Hybrid .test Sites" }
-                        span { class: "info-circle", title: "Next.js/React & PHP/Laravel sites", "i" }
-                    }
-                    div { class: "card-metric-row",
-                        div {
-                            p { class: "kpi-value tabular-nums", ":{snapshot.settings.http_port} / :{snapshot.settings.https_port}" }
-                            div { class: "kpi-sub-row",
-                                span { class: "badge-neutral", "Sleep timeout {snapshot.settings.idle_sleep_minutes}m" }
-                            }
-                        }
-                        div { class: "ring-54",
-                            svg { view_box: "0 0 56 56", class: "ring-svg",
-                                circle { cx: "28", cy: "28", r: "22", fill: "none", stroke_width: "4.5", class: "ring-track" }
-                                circle {
-                                    cx: "28",
-                                    cy: "28",
-                                    r: "22",
-                                    fill: "none",
-                                    stroke_width: "4.5",
-                                    stroke_dasharray: "106.44 31.79",
-                                    stroke_linecap: "round",
-                                    transform: "rotate(-90 28 28)",
-                                    class: "ring-fill"
-                                }
-                            }
-                            span { class: "ring-text tabular-nums", "SSL" }
-                        }
-                    }
-                    div { class: "card-foot",
                         button {
                             r#type: "button",
-                            class: "link-subtle",
-                            onclick: move |_| on_navigate.call(ActiveTab::Projects),
-                            "Open Projects board →"
-                        }
-                    }
-                }
-
-                // KPI 4: Port Doctor Health (Muted Sage-Stone Tinted Card)
-                article { class: "bento-card bento-card-sage",
-                    div { class: "card-head",
-                        h2 { class: "card-label", "Port Doctor" }
-                        span { class: "info-circle", title: "Live Win32 TCP listener conflict check", "i" }
-                    }
-                    div { class: "card-metric-row",
-                        div {
-                            p { class: "kpi-value tabular-nums", "{conflict_count} clashes" }
-                            div { class: "kpi-sub-row",
-                                if conflict_count == 0 {
-                                    span { class: "badge-green", "All ports clear" }
-                                } else {
-                                    span { class: "badge-red", "Action needed" }
-                                }
-                            }
-                        }
-                        svg { class: "spectrum-svg", view_box: "0 0 62 44",
-                            rect { x: "2", y: "24", width: "3", height: "20", rx: "1.5", fill: "currentColor", opacity: "0.3" }
-                            rect { x: "10", y: "16", width: "3", height: "28", rx: "1.5", fill: "currentColor", opacity: "0.4" }
-                            rect { x: "18", y: "22", width: "3", height: "22", rx: "1.5", fill: "currentColor", opacity: "0.35" }
-                            rect { x: "26", y: "12", width: "3", height: "32", rx: "1.5", fill: "currentColor", opacity: "0.55" }
-                            rect { x: "34", y: "18", width: "3", height: "26", rx: "1.5", fill: "currentColor", opacity: "0.45" }
-                            rect { x: "42", y: "9", width: "3", height: "35", rx: "1.5", fill: "currentColor", opacity: "0.7" }
-                            rect { x: "50", y: "5", width: "3", height: "39", rx: "1.5", fill: "currentColor" }
-                        }
-                    }
-                    div { class: "card-foot",
-                        button {
-                            r#type: "button",
-                            class: "link-subtle",
-                            onclick: move |_| on_navigate.call(ActiveTab::PortDoctor),
-                            "Open Port Doctor →"
-                        }
-                    }
-                }
-            }
-
-            // Bottom 12-Col Bento Split (5-col Dark Radial Gauge + 7-col Service Control Matrix)
-            section { class: "bottom-grid-12",
-                article { class: "bento-card bento-card-dark col-span-5",
-                    div { class: "card-head",
-                        h2 { class: "card-title-dark", "Environment Readiness" }
-                        span { class: "info-circle-dark", title: "Composite score across runtimes & ports", "i" }
-                    }
-
-                    div { class: "gauge-wrap",
-                        svg { class: "gauge-svg", view_box: "0 0 260 205",
-                            path {
-                                d: "M 55.52 171 A 86 86 0 1 1 204.48 171",
-                                fill: "none",
-                                stroke: "rgba(255,255,255,0.18)",
-                                stroke_width: "11",
-                                stroke_dasharray: "2.5 6.8"
-                            }
-                            path {
-                                d: "{arc_path}",
-                                fill: "none",
-                                stroke: "rgba(255,255,255,0.95)",
-                                stroke_width: "6.5",
-                                stroke_linecap: "round"
-                            }
-                            circle { cx: "{arc_x}", cy: "{arc_y}", r: "12", fill: "rgba(255,255,255,0.15)" }
-                            circle { cx: "{arc_x}", cy: "{arc_y}", r: "5.5", fill: "#FFFFFF" }
-                        }
-                        div { class: "gauge-center",
-                            span { class: "gauge-score tabular-nums", "{score_u8}" }
-                            span { class: "muted-dark", "of 100 points" }
-                        }
-                    }
-
-                    div {
-                        h3 { class: "gauge-foot-title",
-                            if conflict_count == 0 {
-                                "Anti-Crash Guard Active"
+                            class: "btn-primary-pill",
+                            style: "background:#FFFFFF;color:#111214;",
+                            disabled: install_busy,
+                            onclick: move |_| on_install_all.call(()),
+                            if install_busy {
+                                "Sedang Mengunduh…"
                             } else {
-                                "Port Conflict Detected"
+                                "⬇ Install PHP & MySQL (1-Klik)"
                             }
-                        }
-                        p { class: "gauge-foot-desc",
-                            "Windows Job Objects prevent zombie processes and MariaDB uses graceful mysqladmin shutdown."
                         }
                     }
                 }
+            }
 
-                article { class: "bento-card col-span-7",
-                    div { class: "section-header-inline",
-                        div {
-                            h2 { class: "card-title", "Core Services & Portable Binaries" }
-                            p { class: "muted-text text-xs", "Zero XAMPP contamination — isolated in velox-data/" }
+            // Main Control Panel Grid: Left 8-col Services Table (XAMPP) + Right 4-col Quick Actions (Laragon)
+            section { class: "control-grid-12",
+
+                // Left: Modules / Services Table
+                article { class: "bento-card panel-col-8",
+                    div {
+                        div { class: "section-header-inline",
+                            div {
+                                h1 { class: "card-title", "Services (Modules)" }
+                                p { class: "muted-text text-xs", "Nyalakan Web Server & MySQL seperti Apache/MySQL di XAMPP atau Start All di Laragon." }
+                            }
+                            button {
+                                r#type: "button",
+                                class: "btn-outline-pill btn-sm",
+                                onclick: move |_| on_open_www.call(()),
+                                "📁 Folder www"
+                            }
                         }
-                        button {
-                            r#type: "button",
-                            class: "btn-outline-pill",
-                            onclick: move |_| on_open_runtimes.call(()),
-                            "Configure Runtimes"
+
+                        div { class: "table-wrap",
+                            table { class: "velox-table",
+                                thead {
+                                    tr {
+                                        th { "Module" }
+                                        th { "Status" }
+                                        th { "PID(s)" }
+                                        th { "Port(s)" }
+                                        th { "Actions" }
+                                    }
+                                }
+                                tbody {
+                                    // Row 1: Web Server (Apache/Nginx equivalent)
+                                    tr {
+                                        td {
+                                            span { class: "module-name", "Web Server" }
+                                            span { class: "module-sub",
+                                                if snapshot.php_installed {
+                                                    "HTTP + PHP 8.3 · localhost"
+                                                } else {
+                                                    "HTTP Static · (Install PHP untuk .php)"
+                                                }
+                                            }
+                                        }
+                                        td {
+                                            if snapshot.web_running {
+                                                span { class: "badge-green", "● Running" }
+                                            } else {
+                                                span { class: "badge-neutral", "Stopped" }
+                                            }
+                                        }
+                                        td { class: "tabular-nums font-medium", "{web_pid_str}" }
+                                        td { class: "tabular-nums",
+                                            span { class: "port-chip", "{web_port}" }
+                                        }
+                                        td {
+                                            div { class: "action-strip",
+                                                button {
+                                                    r#type: "button",
+                                                    class: if snapshot.web_running { "btn-danger-pill btn-sm" } else { "btn-primary-pill btn-sm" },
+                                                    onclick: move |_| on_toggle_web.call(()),
+                                                    if snapshot.web_running { "Stop" } else { "Start" }
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    disabled: !snapshot.web_running,
+                                                    onclick: move |_| on_open_web.call(()),
+                                                    "Web"
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| on_open_config.call(ConfigTarget::PhpIni),
+                                                    "Config"
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| log_filter.set(LogFilter::Web),
+                                                    "Logs"
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Row 2: MySQL (MariaDB)
+                                    tr {
+                                        td {
+                                            span { class: "module-name", "MySQL" }
+                                            span { class: "module-sub", "MariaDB 11.4 Database" }
+                                        }
+                                        td {
+                                            span { class: "{maria_badge_cls}", "{maria_badge_text}" }
+                                        }
+                                        td { class: "tabular-nums font-medium", "{maria_pid_str}" }
+                                        td { class: "tabular-nums",
+                                            span { class: "port-chip", "{snapshot.settings.mariadb_port}" }
+                                        }
+                                        td {
+                                            div { class: "action-strip",
+                                                button {
+                                                    r#type: "button",
+                                                    class: if maria_running { "btn-danger-pill btn-sm" } else { "btn-primary-pill btn-sm" },
+                                                    onclick: move |_| on_toggle_mariadb.call(()),
+                                                    if maria_running {
+                                                        "Stop"
+                                                    } else if !snapshot.mariadb_installed {
+                                                        "Install"
+                                                    } else {
+                                                        "Start"
+                                                    }
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| on_navigate.call(ActiveTab::Database),
+                                                    "Database"
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| on_open_config.call(ConfigTarget::MyIni),
+                                                    "Config"
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| log_filter.set(LogFilter::Mysql),
+                                                    "Logs"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    div { class: "service-list",
-                        // Service Row 1: MariaDB
-                        div { class: "service-row",
-                            div {
-                                div { class: "service-title-line",
-                                    span { class: "service-name", "MariaDB 11.4 Database" }
-                                    span { class: "port-chip tabular-nums", "127.0.0.1:{snapshot.settings.mariadb_port}" }
-                                    span { class: "{maria_cls}", "{maria_label}" }
-                                }
-                                p { class: "muted-text text-xs",
-                                    "Safe PID guard + utf8mb4 isolated data directory"
-                                }
-                            }
-                            div { class: "row-actions",
-                                if !snapshot.mariadb_installed {
-                                    button {
-                                        r#type: "button",
-                                        class: "btn-primary-pill btn-sm",
-                                        onclick: move |_| on_install_runtime.call(RuntimeKind::MariaDb),
-                                        "1-Click Install"
-                                    }
-                                }
-                                button {
-                                    r#type: "button",
-                                    class: "btn-outline-pill btn-sm",
-                                    onclick: move |_| on_shift_mariadb_port.call(()),
-                                    "Shift Port"
+                    div { class: "text-xs muted-text mt-3",
+                        "Root folder project: "
+                        span { class: "port-chip", "{www_display}" }
+                    }
+                }
+
+                // Right: Laragon + XAMPP Quick Actions Card
+                aside { class: "bento-card panel-col-4",
+                    h2 { class: "card-title", "Quick Actions" }
+
+                    button {
+                        r#type: "button",
+                        class: if any_running { "btn-stop-pill hero-start-btn" } else { "btn-primary-pill hero-start-btn" },
+                        onclick: move |_| on_toggle_all.call(()),
+                        if any_running {
+                            "■ Stop All Services"
+                        } else {
+                            "▶ Start All"
+                        }
+                    }
+
+                    div { class: "quick-actions-grid",
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_navigate.call(ActiveTab::Database),
+                            span { "🗄️" }
+                            span { "Database" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_open_web.call(()),
+                            span { "🌐" }
+                            span { "Open Web" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_open_www.call(()),
+                            span { "📁" }
+                            span { "Explorer (www)" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_open_terminal.call(()),
+                            span { "💻" }
+                            span { "Terminal" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_navigate.call(ActiveTab::PortDoctor),
+                            span { "🩺" }
+                            span {
+                                if conflict_count > 0 {
+                                    "Netstat ({conflict_count})"
+                                } else {
+                                    "Netstat"
                                 }
                             }
                         }
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_open_runtimes.call(()),
+                            span { "📦" }
+                            span { "PHP / MySQL" }
+                        }
+                    }
+                }
+            }
 
-                        // Service Row 2: PHP FastCGI
-                        div { class: "service-row",
-                            div {
-                                div { class: "service-title-line",
-                                    span { class: "service-name", "PHP 8.3 FastCGI Pool" }
-                                    span { class: "port-chip tabular-nums", "127.0.0.1:{snapshot.settings.php_fcgi_port}" }
-                                    span { class: "{php_cls}", "{php_label}" }
-                                }
-                                p { class: "muted-text text-xs",
-                                    "Direct Rust FastCGI target (pdo_mysql, mbstring, curl, openssl enabled)"
-                                }
+            // Bottom Permanent Live Console Log (XAMPP Style)
+            section { class: "bento-card console-card",
+                div { class: "section-header-inline",
+                    div { class: "service-title-line",
+                        h2 { class: "card-title", "Live Console Log" }
+                        div { class: "segmented-group",
+                            button {
+                                r#type: "button",
+                                class: if *log_filter.read() == LogFilter::All { "seg-btn seg-btn-active" } else { "seg-btn" },
+                                onclick: move |_| log_filter.set(LogFilter::All),
+                                "Semua"
                             }
-                            div { class: "row-actions",
-                                if !snapshot.php_installed {
-                                    button {
-                                        r#type: "button",
-                                        class: "btn-primary-pill btn-sm",
-                                        onclick: move |_| on_install_runtime.call(RuntimeKind::Php),
-                                        "1-Click Install"
-                                    }
-                                }
+                            button {
+                                r#type: "button",
+                                class: if *log_filter.read() == LogFilter::Web { "seg-btn seg-btn-active" } else { "seg-btn" },
+                                onclick: move |_| log_filter.set(LogFilter::Web),
+                                "Web Server"
+                            }
+                            button {
+                                r#type: "button",
+                                class: if *log_filter.read() == LogFilter::Mysql { "seg-btn seg-btn-active" } else { "seg-btn" },
+                                onclick: move |_| log_filter.set(LogFilter::Mysql),
+                                "MySQL"
                             }
                         }
+                    }
+                    span { class: "muted-text text-xs",
+                        "Tutup jendela (X) untuk jalan hemat di System Tray"
+                    }
+                }
 
-                        // Service Row 3: Node / Next.js System Integration
-                        div { class: "service-row",
+                div { class: "log-console-fixed",
+                    if filtered_logs.is_empty() {
+                        div { class: "log-line muted-text", "Belum ada aktivitas pada filter ini." }
+                    } else {
+                        for (idx, entry) in filtered_logs.iter().enumerate() {
                             div {
-                                div { class: "service-title-line",
-                                    span { class: "service-name", "Next.js / React On-Demand Runner" }
-                                    span { class: "port-chip tabular-nums", "Ports 4100–4999" }
-                                    span { class: "badge-green", "System Node PATH" }
-                                }
-                                p { class: "muted-text text-xs",
-                                    "Auto-wakes on .test browser request & sleeps after {snapshot.settings.idle_sleep_minutes}m idle"
-                                }
-                            }
-                            div { class: "row-actions",
-                                button {
-                                    r#type: "button",
-                                    class: "btn-outline-pill btn-sm",
-                                    onclick: move |_| on_navigate.call(ActiveTab::Projects),
-                                    "Projects →"
-                                }
+                                key: "{idx}-{entry.timestamp_ms}",
+                                class: if entry.is_stderr { "log-line log-line-err" } else { "log-line" },
+                                span { class: "log-time tabular-nums", "{format_clock_hms(entry.timestamp_ms)}" }
+                                span { class: "log-tag", "[{format_log_tag(&entry.source)}]" }
+                                span { "{entry.line}" }
                             }
                         }
                     }

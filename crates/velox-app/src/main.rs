@@ -86,12 +86,13 @@ fn run_studio_window_process(paths: &VeloxPaths) -> Result<(), EngineError> {
     });
 
     let window = WindowBuilder::new()
-        .with_title("Velox Studio")
-        .with_inner_size(LogicalSize::new(1360.0, 860.0))
-        .with_min_inner_size(LogicalSize::new(920.0, 620.0));
+        .with_title("Velox Control Panel")
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_min_inner_size(LogicalSize::new(900.0, 620.0));
 
     let cfg = DesktopConfig::new()
         .with_window(window)
+        .with_menu(None)
         .with_disable_context_menu(false);
 
     dioxus::LaunchBuilder::desktop()
