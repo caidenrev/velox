@@ -1,5 +1,6 @@
 pub mod config;
 pub mod error;
+pub mod ipc;
 pub mod log_hub;
 pub mod port_doctor;
 pub mod runtimes;
