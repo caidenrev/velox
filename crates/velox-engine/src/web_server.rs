@@ -1,34 +1,36 @@
 use std::convert::Infallible;
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::error::EngineError;
 use crate::fastcgi::{resolve_www_target, FastCgiClient, FastCgiRequest, WwwTarget};
 use crate::log_hub::{LogEntry, LogHub, ServiceId};
 
+const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
+
 pub struct WebServerHandle {
     pub bound_addr: SocketAddr,
-    stop_tx: Option<oneshot::Sender<()>>,
+    stop_tx: watch::Sender<bool>,
     join: JoinHandle<()>,
 }
 
 impl WebServerHandle {
-    pub async fn stop(mut self) {
-        if let Some(tx) = self.stop_tx.take() {
-            let _ = tx.send(());
-        }
+    pub async fn stop(self) {
+        let _ = self.stop_tx.send(true);
         let _ = self.join.await;
     }
 }
@@ -39,49 +41,81 @@ impl LocalWebServer {
     pub async fn start(
         bind_addr: SocketAddr,
         www_dir: PathBuf,
-        php_fcgi_addr: Option<SocketAddr>,
+        php_fcgi_addr: Arc<RwLock<Option<SocketAddr>>>,
         log_hub: Arc<LogHub>,
     ) -> Result<WebServerHandle, EngineError> {
         let listener = TcpListener::bind(bind_addr).await?;
         let bound_addr = listener.local_addr()?;
+        let server_port = bound_addr.port();
 
         log_hub.push(LogEntry::now(
             ServiceId::Proxy,
             false,
             format!(
                 "Web Server aktif di http://localhost:{} (folder: {})",
-                bound_addr.port(),
+                server_port,
                 www_dir.display()
             ),
         ));
 
-        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+        let (stop_tx, mut stop_rx) = watch::channel(false);
         let www_arc = Arc::new(www_dir);
         let hub_for_loop = log_hub.clone();
 
         let join = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = &mut stop_rx => {
-                        hub_for_loop.push(LogEntry::now(
-                            ServiceId::Proxy,
-                            false,
-                            "Web Server dihentikan.".into(),
-                        ));
-                        break;
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            hub_for_loop.push(LogEntry::now(
+                                ServiceId::Proxy,
+                                false,
+                                "Web Server dihentikan.".into(),
+                            ));
+                            break;
+                        }
                     }
                     accepted = listener.accept() => {
-                        let Ok((stream, _peer)) = accepted else {
+                        let Ok((stream, peer_addr)) = accepted else {
                             continue;
                         };
                         let io = TokioIo::new(stream);
                         let www = www_arc.clone();
                         let hub = hub_for_loop.clone();
+                        let fcgi_slot = php_fcgi_addr.clone();
+                        let mut conn_stop_rx = stop_rx.clone();
                         tokio::spawn(async move {
                             let svc = service_fn(move |req| {
-                                handle_http_request(req, www.clone(), php_fcgi_addr, hub.clone())
+                                let current_fcgi = fcgi_slot.read().ok().and_then(|g| *g);
+                                handle_http_request(
+                                    req,
+                                    www.clone(),
+                                    current_fcgi,
+                                    server_port,
+                                    peer_addr,
+                                    hub.clone(),
+                                )
                             });
-                            let _ = http1::Builder::new().serve_connection(io, svc).await;
+                            let conn = http1::Builder::new().serve_connection(io, svc);
+                            tokio::pin!(conn);
+                            let mut shutting_down = false;
+                            loop {
+                                tokio::select! {
+                                    res = conn.as_mut() => {
+                                        let _ = res;
+                                        break;
+                                    }
+                                    _ = conn_stop_rx.changed(), if !shutting_down => {
+                                        if *conn_stop_rx.borrow() {
+                                            shutting_down = true;
+                                            conn.as_mut().graceful_shutdown();
+                                        }
+                                    }
+                                    _ = tokio::time::sleep(Duration::from_secs(2)), if shutting_down => {
+                                        break;
+                                    }
+                                }
+                            }
                         });
                     }
                 }
@@ -90,7 +124,7 @@ impl LocalWebServer {
 
         Ok(WebServerHandle {
             bound_addr,
-            stop_tx: Some(stop_tx),
+            stop_tx,
             join,
         })
     }
@@ -100,6 +134,8 @@ async fn handle_http_request(
     req: Request<Incoming>,
     www_dir: Arc<PathBuf>,
     php_fcgi_addr: Option<SocketAddr>,
+    server_port: u16,
+    peer_addr: SocketAddr,
     log_hub: Arc<LogHub>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = req.method().as_str().to_string();
@@ -123,6 +159,19 @@ async fn handle_http_request(
                 escape_html(&uri_path)
             ),
         ),
+        WwwTarget::Redirect(target_path) => {
+            let encoded_target = percent_encode_uri_path(&target_path);
+            let location = if query_string.is_empty() {
+                encoded_target
+            } else {
+                format!("{encoded_target}?{query_string}")
+            };
+            Response::builder()
+                .status(StatusCode::PERMANENT_REDIRECT)
+                .header("Location", location)
+                .body(Full::new(Bytes::new()))
+                .unwrap()
+        }
         WwwTarget::StaticFile(file_path) => match tokio::fs::read(&file_path).await {
             Ok(bytes) => Response::builder()
                 .status(StatusCode::OK)
@@ -132,11 +181,18 @@ async fn handle_http_request(
                 .unwrap(),
             Err(e) => html_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("<h1>Gagal membaca file</h1><p>{}</p>", escape_html(&e.to_string())),
+                &format!(
+                    "<h1>Gagal membaca file</h1><p>{}</p>",
+                    escape_html(&e.to_string())
+                ),
             ),
         },
         WwwTarget::DirectoryListing(dir_path, clean_uri) => {
-            let listing = render_directory_listing(&dir_path, &clean_uri);
+            let listing = tokio::task::spawn_blocking(move || {
+                render_directory_listing(&dir_path, &clean_uri)
+            })
+            .await
+            .unwrap_or_else(|_| "<h1>Gagal membaca isi folder</h1>".to_string());
             html_response(StatusCode::OK, &listing)
         }
         WwwTarget::PhpScript {
@@ -161,9 +217,23 @@ async fn handle_http_request(
                 .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
                 .collect();
 
-            let body_bytes = match req.into_body().collect().await {
+            let body_bytes = match Limited::new(req.into_body(), MAX_HTTP_BODY_BYTES)
+                .collect()
+                .await
+            {
                 Ok(collected) => collected.to_bytes(),
-                Err(_) => Bytes::new(),
+                Err(err) => {
+                    if err.downcast_ref::<LengthLimitError>().is_some() {
+                        return Ok(html_response(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "<h1>413 Payload Too Large</h1><p>Ukuran request melebihi batas upload 64 MB.</p>",
+                        ));
+                    }
+                    return Ok(html_response(
+                        StatusCode::BAD_REQUEST,
+                        "<h1>400 Bad Request</h1><p>Koneksi body request terputus sebelum selesai dikirim.</p>",
+                    ));
+                }
             };
 
             let fcgi_req = FastCgiRequest {
@@ -173,6 +243,8 @@ async fn handle_http_request(
                 request_uri: full_uri,
                 query_string,
                 document_root: (*www_dir).clone(),
+                server_port,
+                remote_addr: Some(peer_addr),
                 content_type,
                 headers,
                 body: body_bytes,
@@ -199,9 +271,12 @@ async fn handle_http_request(
                     if !has_ct {
                         builder = builder.header("Content-Type", "text/html; charset=utf-8");
                     }
-                    builder
-                        .body(Full::new(fcgi_res.body))
-                        .unwrap_or_else(|_| html_response(StatusCode::INTERNAL_SERVER_ERROR, "Invalid PHP response header"))
+                    builder.body(Full::new(fcgi_res.body)).unwrap_or_else(|_| {
+                        html_response(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Invalid PHP response header",
+                        )
+                    })
                 }
                 Err(e) => {
                     log_hub.push(LogEntry::now(
@@ -212,7 +287,7 @@ async fn handle_http_request(
                     html_response(
                         StatusCode::BAD_GATEWAY,
                         &format!(
-                            "<h2>PHPBelum Siap / Tidak Merespons</h2><p>{}</p>",
+                            "<h2>PHP Belum Siap / Tidak Merespons</h2><p>{}</p>",
                             escape_html(&e.to_string())
                         ),
                     )
@@ -244,6 +319,34 @@ fn escape_html(raw: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn percent_encode_segment(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    for &b in seg.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+fn percent_encode_uri_path(path: &str) -> String {
+    let trailing_slash = path.ends_with('/') && path != "/";
+    let encoded_parts: Vec<String> = path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(percent_encode_segment)
+        .collect();
+    if encoded_parts.is_empty() {
+        "/".to_string()
+    } else if trailing_slash {
+        format!("/{}/", encoded_parts.join("/"))
+    } else {
+        format!("/{}", encoded_parts.join("/"))
+    }
+}
+
 fn render_directory_listing(dir_path: &Path, clean_uri: &str) -> String {
     let mut items = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir_path) {
@@ -255,19 +358,23 @@ fn render_directory_listing(dir_path: &Path, clean_uri: &str) -> String {
     }
     items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
-    let base_prefix = if clean_uri.ends_with('/') {
-        clean_uri.to_string()
-    } else {
-        format!("{clean_uri}/")
+    let encoded_base = {
+        let p = percent_encode_uri_path(clean_uri);
+        if p.ends_with('/') {
+            p
+        } else {
+            format!("{p}/")
+        }
     };
 
     let mut rows = String::new();
     for (is_dir, name) in items {
         let slash = if is_dir { "/" } else { "" };
         let icon = if is_dir { "📁" } else { "📄" };
-        let esc = escape_html(&name);
+        let esc_label = escape_html(&name);
+        let enc_href = percent_encode_segment(&name);
         rows.push_str(&format!(
-            "<li><a href=\"{base_prefix}{esc}{slash}\">{icon} {esc}{slash}</a></li>"
+            "<li><a href=\"{encoded_base}{enc_href}{slash}\">{icon} {esc_label}{slash}</a></li>"
         ));
     }
     if rows.is_empty() {
@@ -312,46 +419,108 @@ fn guess_mime_type(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
-    async fn serves_static_files_and_blocks_traversal_over_http() {
+    async fn serves_static_files_redirects_subdirs_encodes_listings_and_hot_plugs_php() {
         let www = tempfile::tempdir().unwrap();
         std::fs::write(www.path().join("hello.txt"), "halo-velox").unwrap();
+        std::fs::write(www.path().join("index.php"), "<?php echo 'ok';").unwrap();
+        std::fs::create_dir_all(www.path().join("kuliah")).unwrap();
+        std::fs::write(www.path().join("kuliah/tugas #1%final.html"), "<h1>A</h1>").unwrap();
 
+        let php_slot = Arc::new(RwLock::new(None));
         let hub = Arc::new(LogHub::new(32));
         let handle = LocalWebServer::start(
             "127.0.0.1:0".parse().unwrap(),
             www.path().to_path_buf(),
-            None,
+            php_slot.clone(),
             hub,
         )
         .await
         .unwrap();
 
         let base = format!("http://{}", handle.bound_addr);
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
 
+        // 1. Static file
         let ok_resp = client.get(format!("{base}/hello.txt")).send().await.unwrap();
         assert_eq!(ok_resp.status(), 200);
         assert_eq!(ok_resp.text().await.unwrap(), "halo-velox");
 
-        let trav_resp = {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // 2. Trailing-slash redirect preserving query string
+        let redir = client
+            .get(format!("{base}/kuliah?nim=123"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(redir.status(), 308);
+        assert_eq!(
+            redir.headers().get("location").unwrap().to_str().unwrap(),
+            "/kuliah/?nim=123"
+        );
+
+        // 3. Directory listing percent-encodes #, %, spaces in href
+        let listing = client
+            .get(format!("{base}/kuliah/"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            listing.contains("href=\"/kuliah/tugas%20%231%25final.html\""),
+            "expected percent-encoded href, got: {listing}"
+        );
+
+        // 4. Before PHP installed -> 503; hot-plugging php_slot -> 200 live without restarting server!
+        let pre_php = client.get(format!("{base}/")).send().await.unwrap();
+        assert_eq!(pre_php.status(), 503);
+
+        let fcgi_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fcgi_addr = fcgi_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = fcgi_listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let cgi_out = b"Content-Type: text/plain\r\n\r\nhot-plugged-php";
+            let mut frame = vec![1, 6, 0, 1, 0, cgi_out.len() as u8, 0, 0];
+            frame.extend_from_slice(cgi_out);
+            frame.extend_from_slice(&[1, 6, 0, 1, 0, 0, 0, 0]);
+            frame.extend_from_slice(&[1, 3, 0, 1, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            sock.write_all(&frame).await.unwrap();
+        });
+        *php_slot.write().unwrap() = Some(fcgi_addr);
+
+        let post_php = client.get(format!("{base}/")).send().await.unwrap();
+        assert_eq!(post_php.status(), 200);
+        assert_eq!(post_php.text().await.unwrap(), "hot-plugged-php");
+
+        // 5. Raw path traversal & drive prefix escape over socket -> 403
+        for attack in ["/../secret", "/C:/Windows/win.ini", "/index.php::$DATA"] {
             let mut raw_sock = tokio::net::TcpStream::connect(handle.bound_addr)
                 .await
                 .unwrap();
             raw_sock
-                .write_all(b"GET /../secret HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    format!("GET {attack} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
                 .await
                 .unwrap();
             let mut resp_bytes = Vec::new();
             raw_sock.read_to_end(&mut resp_bytes).await.unwrap();
-            String::from_utf8_lossy(&resp_bytes).into_owned()
-        };
-        assert!(
-            trav_resp.starts_with("HTTP/1.1 403"),
-            "expected HTTP 403 on raw path traversal, got: {trav_resp}"
-        );
+            let text = String::from_utf8_lossy(&resp_bytes);
+            assert!(
+                text.starts_with("HTTP/1.1 403"),
+                "expected HTTP 403 on {attack}, got: {text}"
+            );
+        }
 
         handle.stop().await;
     }

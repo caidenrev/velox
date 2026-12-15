@@ -4,9 +4,11 @@ use velox_engine::port_doctor::PortStatus;
 #[component]
 pub fn PortDoctorView(
     ports: Vec<PortStatus>,
+    http_port: u16,
     mariadb_port: u16,
     on_refresh: EventHandler<()>,
     on_kill_pid: EventHandler<u32>,
+    on_shift_http: EventHandler<()>,
     on_shift_mariadb: EventHandler<()>,
 ) -> Element {
     let conflicts = ports.iter().filter(|p| p.conflict).count();
@@ -17,15 +19,21 @@ pub fn PortDoctorView(
                 div {
                     h1 { class: "page-title", "Netstat & Port Doctor" }
                     p { class: "muted-text text-sm",
-                        "Deteksi siapa yang memakai port 80 / 3306 supaya tidak gagal start seperti di XAMPP—tinggal klik Kill atau Ganti Port."
+                        "Deteksi siapa yang memakai port 80 / 3306 supaya tidak gagal start seperti di XAMPP—tinggal klik Kill atau Shift Port."
                     }
                 }
                 div { class: "right-button-pair",
                     button {
                         r#type: "button",
                         class: "btn-outline-pill",
+                        onclick: move |_| on_shift_http.call(()),
+                        "Auto-Shift Web (:{http_port})"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill",
                         onclick: move |_| on_shift_mariadb.call(()),
-                        "Auto-Shift MariaDB (:{mariadb_port})"
+                        "Auto-Shift MySQL (:{mariadb_port})"
                     }
                     button {
                         r#type: "button",
@@ -83,14 +91,18 @@ pub fn PortDoctorView(
                                     }
                                     td { class: "tabular-nums",
                                         if let Some(ref owner) = item.owner {
-                                            "{owner.pid}"
+                                            if owner.pid > 0 {
+                                                "{owner.pid}"
+                                            } else {
+                                                "—"
+                                            }
                                         } else {
                                             "—"
                                         }
                                     }
                                     td {
-                                        if let Some(ref owner) = item.owner {
-                                            div { class: "row-actions",
+                                        div { class: "row-actions",
+                                            if let Some(ref owner) = item.owner {
                                                 if item.conflict && owner.pid > 4 {
                                                     {
                                                         let pid = owner.pid;
@@ -104,13 +116,21 @@ pub fn PortDoctorView(
                                                         }
                                                     }
                                                 }
-                                                if item.port == mariadb_port && item.conflict {
-                                                    button {
-                                                        r#type: "button",
-                                                        class: "btn-outline-pill btn-sm",
-                                                        onclick: move |_| on_shift_mariadb.call(()),
-                                                        "Shift Port"
-                                                    }
+                                            }
+                                            if item.conflict && item.port == http_port {
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| on_shift_http.call(()),
+                                                    "Shift Port"
+                                                }
+                                            }
+                                            if item.conflict && item.port == mariadb_port {
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| on_shift_mariadb.call(()),
+                                                    "Shift Port"
                                                 }
                                             }
                                         }

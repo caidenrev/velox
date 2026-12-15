@@ -4,13 +4,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ServiceId {
+    Velox,
     Proxy,
     MariaDb,
     PhpFastCgi,
     Project(String),
+}
+
+pub fn format_local_hms(timestamp_ms: u64) -> String {
+    let bias_secs: i64 = unsafe {
+        let mut tzi: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        let state = GetTimeZoneInformation(&mut tzi);
+        let bias_mins = match state {
+            1 => tzi.Bias + tzi.StandardBias,
+            2 => tzi.Bias + tzi.DaylightBias,
+            _ => tzi.Bias,
+        };
+        (bias_mins as i64) * 60
+    };
+    let utc_day_secs = ((timestamp_ms / 1000) % 86400) as i64;
+    let local_secs = (utc_day_secs - bias_secs).rem_euclid(86400) as u64;
+    let h = local_secs / 3600;
+    let m = (local_secs % 3600) / 60;
+    let s = local_secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,5 +133,16 @@ mod tests {
         assert_eq!(maria_only[1].line, "line-4");
 
         assert_eq!(rx.try_recv().unwrap().line, "line-1");
+    }
+
+    #[test]
+    fn formats_local_hms_as_valid_clock_string() {
+        let clock = format_local_hms(1_765_843_200_000);
+        assert_eq!(clock.len(), 8);
+        let parts: Vec<&str> = clock.split(':').collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts[0].parse::<u32>().unwrap() < 24);
+        assert!(parts[1].parse::<u32>().unwrap() < 60);
+        assert!(parts[2].parse::<u32>().unwrap() < 60);
     }
 }

@@ -42,6 +42,8 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let mut runtimes_open = use_signal(|| false);
     let mut status_banner = use_signal(|| None::<String>);
     let mut is_busy = use_signal(|| false);
+    let mut web_busy = use_signal(|| false);
+    let mut maria_busy = use_signal(|| false);
 
     // Poll snapshot every 1.2s so download progress bars & Live Console Logs feel smooth and real-time.
     {
@@ -87,7 +89,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     // Start All / Stop All: if neither PHP nor MySQL is installed, open setup modal gracefully instead of throwing raw error!
     let client_toggle_all = client.clone();
     let on_toggle_all_services = move || {
-        if *is_busy.read() {
+        if *is_busy.read() || *web_busy.read() || *maria_busy.read() {
             return;
         }
         let cur = snapshot.read().clone();
@@ -124,6 +126,10 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_web = client.clone();
     let on_toggle_web = move |_| {
+        if *web_busy.read() || *is_busy.read() {
+            return;
+        }
+        web_busy.set(true);
         let c = client_web.clone();
         let is_on = snapshot.read().web_running;
         let req = if is_on {
@@ -140,16 +146,27 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                 Ok(_) => {}
                 Err(e) => status_banner.set(Some(e.to_string())),
             }
+            web_busy.set(false);
         });
     };
 
     let client_maria = client.clone();
     let on_toggle_mariadb = move |_| {
+        if *maria_busy.read() || *is_busy.read() {
+            return;
+        }
         let cur = snapshot.read().clone();
         if !cur.mariadb_installed {
             runtimes_open.set(true);
             return;
         }
+        if matches!(
+            cur.mariadb_state,
+            ServiceState::Starting | ServiceState::Stopping
+        ) {
+            return;
+        }
+        maria_busy.set(true);
         let is_on = matches!(cur.mariadb_state, ServiceState::Running { .. });
         let req = if is_on {
             IpcRequest::StopMariaDb
@@ -166,6 +183,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                 Ok(_) => {}
                 Err(e) => status_banner.set(Some(e.to_string())),
             }
+            maria_busy.set(false);
         });
     };
 
@@ -230,8 +248,27 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_shift_http = client.clone();
+    let trigger_shift_http = move |_| {
+        let c = client_shift_http.clone();
+        spawn(async move {
+            match c.call(IpcRequest::ShiftHttpPort).await {
+                Ok(IpcResponse::PortShifted(new_port)) => {
+                    status_banner.set(Some(format!(
+                        "Port Web Server berhasil dipindah ke :{new_port}"
+                    )));
+                    if let Ok(s) = c.get_snapshot().await {
+                        snapshot.set(s);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
     let client_shift = client.clone();
-    let trigger_shift = move |_| {
+    let trigger_shift_maria = move |_| {
         let c = client_shift.clone();
         spawn(async move {
             match c.call(IpcRequest::ShiftMariaDbPort).await {
@@ -255,7 +292,9 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         spawn(async move {
             match c.call(IpcRequest::KillPortPid(pid)).await {
                 Ok(IpcResponse::Snapshot(s)) => {
-                    status_banner.set(Some(format!("Proses bentrok (PID {pid}) berhasil dihentikan.")));
+                    status_banner.set(Some(format!(
+                        "Proses bentrok (PID {pid}) berhasil dihentikan."
+                    )));
                     snapshot.set(s);
                 }
                 Ok(_) => {}
@@ -326,6 +365,8 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                         DashboardView {
                             snapshot: snap.clone(),
                             any_running,
+                            web_busy: *web_busy.read(),
+                            maria_busy: *maria_busy.read(),
                             on_toggle_all: move |_| toggle_all_panel(),
                             on_toggle_web,
                             on_toggle_mariadb,
@@ -341,10 +382,12 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     ActiveTab::PortDoctor => rsx! {
                         PortDoctorView {
                             ports: snap.ports.clone(),
+                            http_port: snap.settings.http_port,
                             mariadb_port: snap.settings.mariadb_port,
                             on_refresh: trigger_rescan,
                             on_kill_pid: trigger_kill,
-                            on_shift_mariadb: trigger_shift,
+                            on_shift_http: trigger_shift_http,
+                            on_shift_mariadb: trigger_shift_maria,
                         }
                     },
                     ActiveTab::Projects => rsx! {
@@ -397,7 +440,6 @@ fn MilestonePreviewCard(title: &'static str, subtitle: &'static str) -> Element 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use components::score_to_arc_endpoint;
     use velox_engine::{config::AppSettings, supervisor::ServiceState};
 
     fn sample_snapshot() -> EngineSnapshot {
@@ -480,19 +522,6 @@ mod tests {
     }
 
     #[test]
-    fn computes_240_degree_gauge_arc_endpoints_accurately() {
-        let (x0, y0, large0) = score_to_arc_endpoint(0);
-        assert!((x0 - 55.52).abs() < 0.1);
-        assert!((y0 - 171.0).abs() < 0.1);
-        assert_eq!(large0, 0);
-
-        let (x100, y100, large100) = score_to_arc_endpoint(100);
-        assert!((x100 - 204.48).abs() < 0.1);
-        assert!((y100 - 171.0).abs() < 0.1);
-        assert_eq!(large100, 1);
-    }
-
-    #[test]
     fn renders_both_kill_and_shift_buttons_on_mariadb_conflict() {
         use velox_engine::port_doctor::{PortOwner, PortStatus};
 
@@ -513,9 +542,11 @@ mod tests {
             rsx! {
                 PortDoctorView {
                     ports,
+                    http_port: 80,
                     mariadb_port: 3306,
                     on_refresh: move |_| {},
                     on_kill_pid: move |_| {},
+                    on_shift_http: move |_| {},
                     on_shift_mariadb: move |_| {},
                 }
             }
@@ -526,5 +557,44 @@ mod tests {
         let html = dioxus_ssr::render(&vdom);
         assert!(html.contains("Kill PID 4567"));
         assert!(html.contains(">Shift Port<"));
+    }
+
+    #[test]
+    fn renders_http_shift_port_button_on_protected_pid4_port_80_conflict() {
+        use velox_engine::port_doctor::{PortOwner, PortStatus};
+
+        #[component]
+        fn Port80ConflictHarness() -> Element {
+            let ports = vec![PortStatus {
+                port: 80,
+                label: "Web Server (HTTP)".into(),
+                owner: Some(PortOwner {
+                    port: 80,
+                    pid: 4,
+                    process_name: "System".into(),
+                    exe_path: None,
+                    is_velox_managed: false,
+                }),
+                conflict: true,
+            }];
+            rsx! {
+                PortDoctorView {
+                    ports,
+                    http_port: 80,
+                    mariadb_port: 3306,
+                    on_refresh: move |_| {},
+                    on_kill_pid: move |_| {},
+                    on_shift_http: move |_| {},
+                    on_shift_mariadb: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(Port80ConflictHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(!html.contains("Kill PID 4"));
+        assert!(html.contains(">Shift Port<"));
+        assert!(html.contains("Auto-Shift Web (:80)"));
     }
 }

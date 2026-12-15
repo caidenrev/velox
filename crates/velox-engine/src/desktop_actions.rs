@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
 
 use crate::config::VeloxPaths;
 use crate::error::EngineError;
@@ -38,26 +38,27 @@ pub fn ensure_config_file_exists(
     target: ConfigTarget,
 ) -> Result<PathBuf, EngineError> {
     match target {
-        ConfigTarget::PhpIni => {
-            fs::create_dir_all(&paths.bin_php)?;
-            fs::create_dir_all(&paths.logs_dir)?;
-            let ini_path = paths.bin_php.join("php.ini");
-            if !ini_path.is_file() {
-                let body = ConfigTemplates::render_php_ini(paths);
-                fs::write(&ini_path, body.as_bytes())?;
-            }
-            Ok(ini_path)
-        }
-        ConfigTarget::MyIni => {
-            fs::create_dir_all(&paths.config_dir)?;
-            let ini_path = ConfigTemplates::my_ini_path(paths);
-            let body = ConfigTemplates::render_my_ini(paths, mariadb_port);
-            if !ini_path.is_file() {
-                fs::write(&ini_path, body.as_bytes())?;
-            }
-            Ok(ini_path)
-        }
+        ConfigTarget::PhpIni => ConfigTemplates::ensure_or_patch_php_ini(paths),
+        ConfigTarget::MyIni => ConfigTemplates::ensure_or_patch_my_ini(paths, mariadb_port),
     }
+}
+
+pub fn write_terminal_init_script(paths: &VeloxPaths) -> Result<PathBuf, EngineError> {
+    fs::create_dir_all(&paths.config_dir)?;
+    let init_path = paths.config_dir.join("velox-shell-init.cmd");
+    let php_dir = paths.bin_php.to_string_lossy();
+    let maria_bin = paths.bin_mariadb.join("bin");
+    let maria_bin_str = maria_bin.to_string_lossy();
+    let maria_root = paths.bin_mariadb.to_string_lossy();
+
+    let script = format!(
+        "@echo off\r\n\
+         set \"PATH={php_dir};{maria_bin_str};{maria_root};%PATH%\"\r\n\
+         title Velox Terminal\r\n\
+         echo Velox Terminal siap (php, mysql, node aktif di folder www)\r\n"
+    );
+    fs::write(&init_path, script.as_bytes())?;
+    Ok(init_path)
 }
 
 pub fn open_web_browser(http_port: u16) -> Result<(), EngineError> {
@@ -79,22 +80,26 @@ pub fn open_velox_terminal(paths: &VeloxPaths) -> Result<(), EngineError> {
     fs::create_dir_all(&paths.www_dir)?;
     let inherited_path = std::env::var("PATH").unwrap_or_default();
     let enhanced_path = build_velox_terminal_env_path(paths, &inherited_path);
+    let init_script = write_terminal_init_script(paths)?;
 
-    // Prefer Windows Terminal (wt.exe) if installed, otherwise standard cmd.exe console.
+    // Explicitly invoke cmd.exe /K <init_script> inside Windows Terminal so an already-running
+    // WindowsTerminal.exe instance still receives Velox's portable PHP & MariaDB PATH.
     let wt_attempt = Command::new("wt.exe")
         .arg("-d")
         .arg(&paths.www_dir)
+        .arg("cmd.exe")
+        .arg("/K")
+        .arg(&init_script)
         .env("PATH", &enhanced_path)
         .spawn();
 
     if wt_attempt.is_err() {
         Command::new("cmd.exe")
+            .creation_flags(CREATE_NEW_CONSOLE)
             .current_dir(&paths.www_dir)
             .env("PATH", &enhanced_path)
-            .args([
-                "/K",
-                "title Velox Terminal && echo Velox Terminal siap (php, mysql, node aktif di folder www)",
-            ])
+            .arg("/K")
+            .arg(&init_script)
             .spawn()?;
     }
     Ok(())
@@ -125,6 +130,11 @@ mod tests {
         assert!(env_path.starts_with(&paths.bin_php.to_string_lossy().into_owned()));
         assert!(env_path.contains(&paths.bin_mariadb.join("bin").to_string_lossy().into_owned()));
         assert!(env_path.ends_with("C:\\Windows\\System32"));
+
+        let init_cmd = write_terminal_init_script(&paths).unwrap();
+        let cmd_text = std::fs::read_to_string(init_cmd).unwrap();
+        assert!(cmd_text.contains("%PATH%"));
+        assert!(cmd_text.contains(&paths.bin_php.to_string_lossy().into_owned()));
     }
 
     #[test]

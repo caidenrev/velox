@@ -3,19 +3,6 @@ use velox_engine::config::ThemeMode;
 
 use crate::ActiveTab;
 
-pub fn score_to_arc_endpoint(score_0_to_100: u8) -> (f32, f32, u8) {
-    let clamped = score_0_to_100.min(100) as f32;
-    let sweep_deg = (clamped / 100.0) * 240.0;
-    let angle_rad = (150.0 + sweep_deg).to_radians();
-    let cx = 130.0_f32;
-    let cy = 128.0_f32;
-    let r = 86.0_f32;
-    let x = cx + r * angle_rad.cos();
-    let y = cy + r * angle_rad.sin();
-    let large_arc = if sweep_deg > 180.0 { 1 } else { 0 };
-    (x, y, large_arc)
-}
-
 #[component]
 pub fn FloatingRail(
     active_tab: ActiveTab,

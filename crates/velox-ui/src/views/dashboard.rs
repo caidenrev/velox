@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use velox_engine::{
     desktop_actions::ConfigTarget,
     ipc::EngineSnapshot,
-    log_hub::{LogEntry, ServiceId},
+    log_hub::{format_local_hms, LogEntry, ServiceId},
     runtimes::{BootstrapPhase, DownloadProgress, RuntimeKind},
     supervisor::ServiceState,
 };
@@ -16,18 +16,9 @@ pub enum LogFilter {
     Mysql,
 }
 
-fn format_clock_hms(timestamp_ms: u64) -> String {
-    let total_secs = (timestamp_ms / 1000) % 86400;
-    // Offset +7 WIB local display convenience
-    let local_secs = (total_secs + 7 * 3600) % 86400;
-    let h = local_secs / 3600;
-    let m = (local_secs % 3600) / 60;
-    let s = local_secs % 60;
-    format!("{h:02}:{m:02}:{s:02}")
-}
-
 fn format_log_tag(id: &ServiceId) -> &'static str {
     match id {
+        ServiceId::Velox => "Velox",
         ServiceId::Proxy => "Web",
         ServiceId::PhpFastCgi => "PHP",
         ServiceId::MariaDb => "MySQL",
@@ -75,6 +66,8 @@ pub fn compute_progress_percent(p: &DownloadProgress) -> Option<(u8, String)> {
 pub fn DashboardView(
     snapshot: EngineSnapshot,
     any_running: bool,
+    web_busy: bool,
+    maria_busy: bool,
     on_toggle_all: EventHandler<()>,
     on_toggle_web: EventHandler<()>,
     on_toggle_mariadb: EventHandler<()>,
@@ -98,6 +91,7 @@ pub fn DashboardView(
     let web_port = snapshot
         .web_bound_port
         .unwrap_or(snapshot.settings.http_port);
+    let php_crashed = matches!(snapshot.php_state, ServiceState::Failed(_));
     let web_pid_str = if snapshot.web_running {
         match snapshot.php_state {
             ServiceState::Running { pid } => format!("{pid}"),
@@ -107,6 +101,8 @@ pub fn DashboardView(
         "—".to_string()
     };
 
+    let maria_transitioning =
+        maria_busy || matches!(snapshot.mariadb_state, ServiceState::Starting | ServiceState::Stopping);
     let (maria_running, maria_pid_str, maria_badge_text, maria_badge_cls) =
         if !snapshot.mariadb_installed {
             (false, "—".to_string(), "Belum Terpasang", "badge-amber")
@@ -230,7 +226,9 @@ pub fn DashboardView(
                                             }
                                         }
                                         td {
-                                            if snapshot.web_running {
+                                            if snapshot.web_running && php_crashed {
+                                                span { class: "badge-amber", "● Running (PHP Error)" }
+                                            } else if snapshot.web_running {
                                                 span { class: "badge-green", "● Running" }
                                             } else {
                                                 span { class: "badge-neutral", "Stopped" }
@@ -245,8 +243,15 @@ pub fn DashboardView(
                                                 button {
                                                     r#type: "button",
                                                     class: if snapshot.web_running { "btn-danger-pill btn-sm" } else { "btn-primary-pill btn-sm" },
+                                                    disabled: web_busy,
                                                     onclick: move |_| on_toggle_web.call(()),
-                                                    if snapshot.web_running { "Stop" } else { "Start" }
+                                                    if web_busy {
+                                                        "…"
+                                                    } else if snapshot.web_running {
+                                                        "Stop"
+                                                    } else {
+                                                        "Start"
+                                                    }
                                                 }
                                                 button {
                                                     r#type: "button",
@@ -289,8 +294,11 @@ pub fn DashboardView(
                                                 button {
                                                     r#type: "button",
                                                     class: if maria_running { "btn-danger-pill btn-sm" } else { "btn-primary-pill btn-sm" },
+                                                    disabled: maria_transitioning,
                                                     onclick: move |_| on_toggle_mariadb.call(()),
-                                                    if maria_running {
+                                                    if maria_transitioning {
+                                                        "…"
+                                                    } else if maria_running {
                                                         "Stop"
                                                     } else if !snapshot.mariadb_installed {
                                                         "Install"
@@ -398,7 +406,7 @@ pub fn DashboardView(
                 }
             }
 
-            // Bottom Permanent Live Console Log (XAMPP Style)
+            // Bottom Permanent Live Console Log (XAMPP Style — pure CSS column-reverse pins newest entries in view)
             section { class: "bento-card console-card",
                 div { class: "section-header-inline",
                     div { class: "service-title-line",
@@ -430,16 +438,18 @@ pub fn DashboardView(
                 }
 
                 div { class: "log-console-fixed",
-                    if filtered_logs.is_empty() {
-                        div { class: "log-line muted-text", "Belum ada aktivitas pada filter ini." }
-                    } else {
-                        for (idx, entry) in filtered_logs.iter().enumerate() {
-                            div {
-                                key: "{idx}-{entry.timestamp_ms}",
-                                class: if entry.is_stderr { "log-line log-line-err" } else { "log-line" },
-                                span { class: "log-time tabular-nums", "{format_clock_hms(entry.timestamp_ms)}" }
-                                span { class: "log-tag", "[{format_log_tag(&entry.source)}]" }
-                                span { "{entry.line}" }
+                    div {
+                        if filtered_logs.is_empty() {
+                            div { class: "log-line muted-text", "Belum ada aktivitas pada filter ini." }
+                        } else {
+                            for (idx, entry) in filtered_logs.iter().enumerate() {
+                                div {
+                                    key: "{idx}-{entry.timestamp_ms}",
+                                    class: if entry.is_stderr { "log-line log-line-err" } else { "log-line" },
+                                    span { class: "log-time tabular-nums", "{format_local_hms(entry.timestamp_ms)}" }
+                                    span { class: "log-tag", "[{format_log_tag(&entry.source)}]" }
+                                    span { "{entry.line}" }
+                                }
                             }
                         }
                     }

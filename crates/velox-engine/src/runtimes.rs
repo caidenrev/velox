@@ -350,6 +350,105 @@ impl ConfigTemplates {
              cgi.fix_pathinfo = 1\n"
         )
     }
+
+    /// Creates `mariadb-my.ini` if missing, or updates only Velox-managed port/path directives
+    /// while preserving any user edits made via the Control Panel `Config` button.
+    pub fn ensure_or_patch_my_ini(paths: &VeloxPaths, port: u16) -> Result<PathBuf, EngineError> {
+        fs::create_dir_all(&paths.config_dir)?;
+        let ini_path = Self::my_ini_path(paths);
+        let body = if ini_path.is_file() {
+            let existing = fs::read_to_string(&ini_path)?;
+            let basedir = format!("\"{}\"", normalize_ini_path(&paths.bin_mariadb));
+            let datadir = format!("\"{}\"", normalize_ini_path(&paths.data_mariadb));
+            let pidfile = format!(
+                "\"{}\"",
+                normalize_ini_path(&paths.data_mariadb.join("mysqld.pid"))
+            );
+            let port_str = port.to_string();
+            patch_ini_keys(
+                &existing,
+                &[
+                    ("port", &port_str, false),
+                    ("basedir", &basedir, false),
+                    ("datadir", &datadir, false),
+                    ("pid-file", &pidfile, false),
+                ],
+            )
+        } else {
+            Self::render_my_ini(paths, port)
+        };
+        write_synced(&ini_path, body.as_bytes())?;
+        Ok(ini_path)
+    }
+
+    /// Creates `php.ini` if missing, or updates only portable path directives (`extension_dir`, `error_log`)
+    /// while preserving all custom extensions and tuning saved by the user.
+    pub fn ensure_or_patch_php_ini(paths: &VeloxPaths) -> Result<PathBuf, EngineError> {
+        fs::create_dir_all(&paths.bin_php)?;
+        fs::create_dir_all(&paths.logs_dir)?;
+        let ini_path = paths.bin_php.join("php.ini");
+        let body = if ini_path.is_file() {
+            let existing = fs::read_to_string(&ini_path)?;
+            let ext_dir = format!("\"{}\"", normalize_ini_path(&paths.bin_php.join("ext")));
+            let err_log = format!(
+                "\"{}\"",
+                normalize_ini_path(&paths.logs_dir.join("php-error.log"))
+            );
+            patch_ini_keys(
+                &existing,
+                &[
+                    ("error_log", &err_log, true),
+                    ("extension_dir", &ext_dir, true),
+                ],
+            )
+        } else {
+            Self::render_php_ini(paths)
+        };
+        write_synced(&ini_path, body.as_bytes())?;
+        Ok(ini_path)
+    }
+}
+
+fn patch_ini_keys(existing: &str, overrides: &[(&str, &str, bool)]) -> String {
+    let mut out = String::with_capacity(existing.len() + 64);
+    for line in existing.lines() {
+        let trimmed = line.trim_start();
+        let replaced = if trimmed.is_empty()
+            || trimmed.starts_with(';')
+            || trimmed.starts_with('#')
+            || trimmed.starts_with('[')
+        {
+            None
+        } else if let Some((raw_key, _)) = trimmed.split_once('=') {
+            let key = raw_key.trim();
+            overrides
+                .iter()
+                .find(|(k, _, _)| key.eq_ignore_ascii_case(k))
+                .map(|(k, val, spaced)| {
+                    if *spaced {
+                        format!("{k} = {val}")
+                    } else {
+                        format!("{k}={val}")
+                    }
+                })
+        } else {
+            None
+        };
+
+        match replaced {
+            Some(new_line) => out.push_str(&new_line),
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), EngineError> {
+    let mut f = File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    Ok(())
 }
 
 pub struct MariaDbManager;
@@ -415,13 +514,8 @@ impl MariaDbManager {
             initialize_mariadb_datadir(paths, &mysqld, &my_ini_path, port, supervisor).await?;
         }
 
-        // Write Velox's authoritative my.ini outside datadir right before daemon spawn.
-        let my_ini_body = ConfigTemplates::render_my_ini(paths, port);
-        {
-            let mut f = File::create(&my_ini_path)?;
-            f.write_all(my_ini_body.as_bytes())?;
-            f.sync_all()?;
-        }
+        // Preserve user my.ini customizations while keeping managed port/paths up to date.
+        let my_ini_path = ConfigTemplates::ensure_or_patch_my_ini(paths, port)?;
 
         let mut cmd = Command::new(&mysqld);
         cmd.arg(format!("--defaults-file={}", my_ini_path.display()))
@@ -538,8 +632,7 @@ async fn initialize_mariadb_datadir(
     }
 
     // Fallback exclusively for manually provided Oracle MySQL binaries that lack mariadb-install-db.exe.
-    let my_ini_body = ConfigTemplates::render_my_ini(paths, port);
-    fs::write(my_ini_path, my_ini_body.as_bytes())?;
+    let _ = ConfigTemplates::ensure_or_patch_my_ini(paths, port)?;
 
     let output = Command::new(mysqld)
         .creation_flags(CREATE_NO_WINDOW)
@@ -570,14 +663,7 @@ pub async fn start_php_fastcgi(
         ));
     }
 
-    fs::create_dir_all(&paths.logs_dir)?;
-    let php_ini_path = paths.bin_php.join("php.ini");
-    let php_ini_body = ConfigTemplates::render_php_ini(paths);
-    {
-        let mut f = File::create(&php_ini_path)?;
-        f.write_all(php_ini_body.as_bytes())?;
-        f.sync_all()?;
-    }
+    let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(paths)?;
 
     let mut cmd = Command::new(php_cgi);
     cmd.env("PHP_FCGI_MAX_REQUESTS", "0")
@@ -617,6 +703,35 @@ mod tests {
         let php_ini = ConfigTemplates::render_php_ini(&paths);
         assert!(php_ini.contains("extension_dir = \""));
         assert!(!php_ini.contains('\\'));
+    }
+
+    #[test]
+    fn preserves_user_edits_in_php_ini_and_my_ini_while_updating_ports_and_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = VeloxPaths::resolve(tmp.path(), tmp.path());
+        paths.ensure_dirs().unwrap();
+
+        let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(&paths).unwrap();
+        let mut custom_php = std::fs::read_to_string(&php_ini_path).unwrap();
+        custom_php = custom_php.replace("upload_max_filesize = 64M", "upload_max_filesize = 256M");
+        custom_php.push_str("extension=intl\n");
+        std::fs::write(&php_ini_path, custom_php).unwrap();
+
+        ConfigTemplates::ensure_or_patch_php_ini(&paths).unwrap();
+        let patched_php = std::fs::read_to_string(&php_ini_path).unwrap();
+        assert!(patched_php.contains("upload_max_filesize = 256M"));
+        assert!(patched_php.contains("extension=intl"));
+
+        let my_ini_path = ConfigTemplates::ensure_or_patch_my_ini(&paths, 3306).unwrap();
+        let mut custom_my = std::fs::read_to_string(&my_ini_path).unwrap();
+        custom_my.push_str("max_connections=350\n");
+        std::fs::write(&my_ini_path, custom_my).unwrap();
+
+        ConfigTemplates::ensure_or_patch_my_ini(&paths, 3308).unwrap();
+        let patched_my = std::fs::read_to_string(&my_ini_path).unwrap();
+        assert!(patched_my.contains("port=3308"));
+        assert!(!patched_my.contains("port=3306"));
+        assert!(patched_my.contains("max_connections=350"));
     }
 
     #[test]

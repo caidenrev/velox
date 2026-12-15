@@ -1,3 +1,4 @@
+use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,6 +18,8 @@ const FCGI_STDOUT: u8 = 6;
 const FCGI_STDERR: u8 = 7;
 const FCGI_RESPONDER: u16 = 1;
 
+const FCGI_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(130);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WwwTarget {
     StaticFile(PathBuf),
@@ -25,6 +28,7 @@ pub enum WwwTarget {
         script_name: String,
     },
     DirectoryListing(PathBuf, String),
+    Redirect(String),
     NotFound,
     Forbidden,
 }
@@ -42,15 +46,29 @@ pub fn resolve_www_target(www_root: &Path, uri_path: &str) -> WwwTarget {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." {
+        if !is_safe_win32_segment(seg) {
             return WwwTarget::Forbidden;
         }
         clean_segments.push(seg);
     }
 
-    let mut fs_path = www_root.to_path_buf();
+    let Ok(canon_root) = std::fs::canonicalize(www_root) else {
+        return WwwTarget::NotFound;
+    };
+
+    let mut candidate_path = www_root.to_path_buf();
     for seg in &clean_segments {
-        fs_path.push(seg);
+        candidate_path.push(seg);
+    }
+
+    let canon_path = match std::fs::canonicalize(&candidate_path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return WwwTarget::NotFound,
+        Err(_) => return WwwTarget::Forbidden,
+    };
+
+    if !canon_path.starts_with(&canon_root) {
+        return WwwTarget::Forbidden;
     }
 
     let clean_uri = if clean_segments.is_empty() {
@@ -59,41 +77,110 @@ pub fn resolve_www_target(www_root: &Path, uri_path: &str) -> WwwTarget {
         format!("/{}", clean_segments.join("/"))
     };
 
-    if fs_path.is_dir() {
-        let idx_php = fs_path.join("index.php");
-        if idx_php.is_file() {
-            let script_name = if clean_uri == "/" {
-                "/index.php".to_string()
-            } else {
-                format!("{clean_uri}/index.php")
-            };
-            return WwwTarget::PhpScript {
-                script_filename: idx_php,
-                script_name,
-            };
+    if canon_path.is_dir() {
+        if !clean_segments.is_empty() && !decoded.ends_with('/') {
+            return WwwTarget::Redirect(format!("{clean_uri}/"));
         }
-        let idx_html = fs_path.join("index.html");
-        if idx_html.is_file() {
-            return WwwTarget::StaticFile(idx_html);
+
+        let idx_php = canon_path.join("index.php");
+        if let Ok(canon_idx_php) = std::fs::canonicalize(&idx_php) {
+            if canon_idx_php.starts_with(&canon_root) && canon_idx_php.is_file() {
+                let script_name = if clean_uri == "/" {
+                    "/index.php".to_string()
+                } else {
+                    format!("{clean_uri}/index.php")
+                };
+                return WwwTarget::PhpScript {
+                    script_filename: strip_verbatim_prefix(&canon_idx_php),
+                    script_name,
+                };
+            }
         }
-        return WwwTarget::DirectoryListing(fs_path, clean_uri);
+
+        let idx_html = canon_path.join("index.html");
+        if let Ok(canon_idx_html) = std::fs::canonicalize(&idx_html) {
+            if canon_idx_html.starts_with(&canon_root) && canon_idx_html.is_file() {
+                return WwwTarget::StaticFile(strip_verbatim_prefix(&canon_idx_html));
+            }
+        }
+
+        return WwwTarget::DirectoryListing(strip_verbatim_prefix(&canon_path), clean_uri);
     }
 
-    if fs_path.is_file() {
-        let is_php = fs_path
+    if canon_path.is_file() {
+        let is_php = canon_path
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("php"));
+            .is_some_and(|e| e.eq_ignore_ascii_case("php") || e.eq_ignore_ascii_case("phtml"));
+        let clean_fs_path = strip_verbatim_prefix(&canon_path);
         if is_php {
             return WwwTarget::PhpScript {
-                script_filename: fs_path,
+                script_filename: clean_fs_path,
                 script_name: clean_uri,
             };
         }
-        return WwwTarget::StaticFile(fs_path);
+        return WwwTarget::StaticFile(clean_fs_path);
     }
 
     WwwTarget::NotFound
+}
+
+fn is_safe_win32_segment(seg: &str) -> bool {
+    if seg.is_empty() || seg == "." || seg == ".." {
+        return false;
+    }
+    if seg.ends_with('.') || seg.ends_with(' ') {
+        return false;
+    }
+    for ch in seg.chars() {
+        if (ch as u32) < 0x20
+            || matches!(
+                ch,
+                ':' | '\\' | '/' | '<' | '>' | '"' | '|' | '?' | '*'
+            )
+        {
+            return false;
+        }
+    }
+
+    let stem = seg.split('.').next().unwrap_or(seg).trim();
+    let upper = stem.to_ascii_uppercase();
+    !matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(plain) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(plain)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 fn percent_decode_path(input: &str) -> Option<String> {
@@ -134,6 +221,8 @@ pub struct FastCgiRequest {
     pub request_uri: String,
     pub query_string: String,
     pub document_root: PathBuf,
+    pub server_port: u16,
+    pub remote_addr: Option<SocketAddr>,
     pub content_type: Option<String>,
     pub headers: Vec<(String, String)>,
     pub body: Bytes,
@@ -156,106 +245,135 @@ impl FastCgiClient {
     ) -> Result<FastCgiResponse, EngineError> {
         let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
             .await
-            .map_err(|_| EngineError::Runtime("PHP FastCGI connection timed out".into()))??;
+            .map_err(|_| EngineError::Runtime("Koneksi ke PHP FastCGI timeout".into()))??;
 
-        let req_id: u16 = 1;
-        let mut wire = BytesMut::with_capacity(1024 + req.body.len());
+        tokio::time::timeout(FCGI_EXCHANGE_TIMEOUT, async move {
+            let req_id: u16 = 1;
+            let mut wire = BytesMut::with_capacity(1024 + req.body.len());
 
-        // 1. FCGI_BEGIN_REQUEST (role = FCGI_RESPONDER, flags = 0 close after request)
-        let mut begin_body = [0u8; 8];
-        begin_body[0] = (FCGI_RESPONDER >> 8) as u8;
-        begin_body[1] = (FCGI_RESPONDER & 0xFF) as u8;
-        write_record(&mut wire, FCGI_BEGIN_REQUEST, req_id, &begin_body);
+            // 1. FCGI_BEGIN_REQUEST (role = FCGI_RESPONDER, flags = 0 close after request)
+            let mut begin_body = [0u8; 8];
+            begin_body[0] = (FCGI_RESPONDER >> 8) as u8;
+            begin_body[1] = (FCGI_RESPONDER & 0xFF) as u8;
+            write_record(&mut wire, FCGI_BEGIN_REQUEST, req_id, &begin_body);
 
-        // 2. FCGI_PARAMS
-        let script_fn = req.script_filename.to_string_lossy().into_owned();
-        let doc_root = req.document_root.to_string_lossy().into_owned();
-        let content_len = req.body.len().to_string();
+            // 2. FCGI_PARAMS
+            let script_fn = req.script_filename.to_string_lossy().into_owned();
+            let doc_root = req.document_root.to_string_lossy().into_owned();
+            let content_len = req.body.len().to_string();
+            let server_port = req.server_port.to_string();
+            let server_name = req
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("host"))
+                .and_then(|(_, v)| v.split(':').next())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("localhost")
+                .to_string();
+            let (remote_ip, remote_port) = match req.remote_addr {
+                Some(peer) => (peer.ip().to_string(), peer.port().to_string()),
+                None => ("127.0.0.1".to_string(), "0".to_string()),
+            };
 
-        let mut params_buf = Vec::with_capacity(512);
-        encode_nv_pair(&mut params_buf, "GATEWAY_INTERFACE", "CGI/1.1");
-        encode_nv_pair(&mut params_buf, "SERVER_SOFTWARE", "Velox/0.1");
-        encode_nv_pair(&mut params_buf, "SERVER_PROTOCOL", "HTTP/1.1");
-        encode_nv_pair(&mut params_buf, "REDIRECT_STATUS", "200");
-        encode_nv_pair(&mut params_buf, "REQUEST_METHOD", &req.method);
-        encode_nv_pair(&mut params_buf, "SCRIPT_FILENAME", &script_fn);
-        encode_nv_pair(&mut params_buf, "SCRIPT_NAME", &req.script_name);
-        encode_nv_pair(&mut params_buf, "DOCUMENT_ROOT", &doc_root);
-        encode_nv_pair(&mut params_buf, "REQUEST_URI", &req.request_uri);
-        encode_nv_pair(&mut params_buf, "QUERY_STRING", &req.query_string);
-        encode_nv_pair(&mut params_buf, "CONTENT_LENGTH", &content_len);
-        encode_nv_pair(
-            &mut params_buf,
-            "CONTENT_TYPE",
-            req.content_type.as_deref().unwrap_or(""),
-        );
-
-        for (k, v) in &req.headers {
-            let env_key = format!(
-                "HTTP_{}",
-                k.chars()
-                    .map(|c| if c == '-' { '_' } else { c.to_ascii_uppercase() })
-                    .collect::<String>()
+            let mut params_buf = Vec::with_capacity(768);
+            encode_nv_pair(&mut params_buf, "GATEWAY_INTERFACE", "CGI/1.1");
+            encode_nv_pair(&mut params_buf, "SERVER_SOFTWARE", "Velox/0.1");
+            encode_nv_pair(&mut params_buf, "SERVER_PROTOCOL", "HTTP/1.1");
+            encode_nv_pair(&mut params_buf, "SERVER_NAME", &server_name);
+            encode_nv_pair(&mut params_buf, "SERVER_ADDR", "127.0.0.1");
+            encode_nv_pair(&mut params_buf, "SERVER_PORT", &server_port);
+            encode_nv_pair(&mut params_buf, "REMOTE_ADDR", &remote_ip);
+            encode_nv_pair(&mut params_buf, "REMOTE_PORT", &remote_port);
+            encode_nv_pair(&mut params_buf, "REDIRECT_STATUS", "200");
+            encode_nv_pair(&mut params_buf, "REQUEST_METHOD", &req.method);
+            encode_nv_pair(&mut params_buf, "SCRIPT_FILENAME", &script_fn);
+            encode_nv_pair(&mut params_buf, "SCRIPT_NAME", &req.script_name);
+            encode_nv_pair(&mut params_buf, "PHP_SELF", &req.script_name);
+            encode_nv_pair(&mut params_buf, "DOCUMENT_ROOT", &doc_root);
+            encode_nv_pair(&mut params_buf, "REQUEST_URI", &req.request_uri);
+            encode_nv_pair(&mut params_buf, "QUERY_STRING", &req.query_string);
+            encode_nv_pair(&mut params_buf, "CONTENT_LENGTH", &content_len);
+            encode_nv_pair(
+                &mut params_buf,
+                "CONTENT_TYPE",
+                req.content_type.as_deref().unwrap_or(""),
             );
-            encode_nv_pair(&mut params_buf, &env_key, v);
-        }
 
-        for chunk in params_buf.chunks(65535) {
-            write_record(&mut wire, FCGI_PARAMS, req_id, chunk);
-        }
-        write_record(&mut wire, FCGI_PARAMS, req_id, &[]);
-
-        // 3. FCGI_STDIN
-        for chunk in req.body.chunks(65535) {
-            write_record(&mut wire, FCGI_STDIN, req_id, chunk);
-        }
-        write_record(&mut wire, FCGI_STDIN, req_id, &[]);
-
-        stream.write_all(&wire).await?;
-        stream.flush().await?;
-
-        // 4. Read FCGI_STDOUT / FCGI_STDERR until FCGI_END_REQUEST
-        let mut stdout_raw = Vec::new();
-        let mut stderr_raw = Vec::new();
-        let mut hdr = [0u8; 8];
-
-        loop {
-            match stream.read_exact(&mut hdr).await {
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(EngineError::Io(e)),
+            for (k, v) in &req.headers {
+                // Prevent httpoxy vulnerability (CVE-2016-5385)
+                if k.eq_ignore_ascii_case("proxy") {
+                    continue;
+                }
+                let env_key = format!(
+                    "HTTP_{}",
+                    k.chars()
+                        .map(|c| if c == '-' { '_' } else { c.to_ascii_uppercase() })
+                        .collect::<String>()
+                );
+                encode_nv_pair(&mut params_buf, &env_key, v);
             }
 
-            let rec_type = hdr[1];
-            let content_length = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
-            let padding_length = hdr[6] as usize;
-
-            let mut content = vec![0u8; content_length];
-            if content_length > 0 {
-                stream.read_exact(&mut content).await?;
+            for chunk in params_buf.chunks(65535) {
+                write_record(&mut wire, FCGI_PARAMS, req_id, chunk);
             }
-            if padding_length > 0 {
-                let mut pad = vec![0u8; padding_length];
-                stream.read_exact(&mut pad).await?;
+            write_record(&mut wire, FCGI_PARAMS, req_id, &[]);
+
+            // 3. FCGI_STDIN
+            for chunk in req.body.chunks(65535) {
+                write_record(&mut wire, FCGI_STDIN, req_id, chunk);
+            }
+            write_record(&mut wire, FCGI_STDIN, req_id, &[]);
+
+            stream.write_all(&wire).await?;
+            stream.flush().await?;
+
+            // 4. Read FCGI_STDOUT / FCGI_STDERR until FCGI_END_REQUEST
+            let mut stdout_raw = Vec::new();
+            let mut stderr_raw = Vec::new();
+            let mut hdr = [0u8; 8];
+
+            loop {
+                match stream.read_exact(&mut hdr).await {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => return Err(EngineError::Io(e)),
+                }
+
+                let rec_type = hdr[1];
+                let content_length = u16::from_be_bytes([hdr[4], hdr[5]]) as usize;
+                let padding_length = hdr[6] as usize;
+
+                let mut content = vec![0u8; content_length];
+                if content_length > 0 {
+                    stream.read_exact(&mut content).await?;
+                }
+                if padding_length > 0 {
+                    let mut pad = vec![0u8; padding_length];
+                    stream.read_exact(&mut pad).await?;
+                }
+
+                match rec_type {
+                    FCGI_STDOUT => stdout_raw.extend_from_slice(&content),
+                    FCGI_STDERR => stderr_raw.extend_from_slice(&content),
+                    FCGI_END_REQUEST => break,
+                    _ => {}
+                }
             }
 
-            match rec_type {
-                FCGI_STDOUT => stdout_raw.extend_from_slice(&content),
-                FCGI_STDERR => stderr_raw.extend_from_slice(&content),
-                FCGI_END_REQUEST => break,
-                _ => {}
-            }
-        }
+            let (status, headers, body) = parse_cgi_output(&stdout_raw);
+            let stderr = String::from_utf8_lossy(&stderr_raw).into_owned();
 
-        let (status, headers, body) = parse_cgi_output(&stdout_raw);
-        let stderr = String::from_utf8_lossy(&stderr_raw).into_owned();
-
-        Ok(FastCgiResponse {
-            status,
-            headers,
-            body,
-            stderr,
+            Ok(FastCgiResponse {
+                status,
+                headers,
+                body,
+                stderr,
+            })
         })
+        .await
+        .map_err(|_| {
+            EngineError::Runtime("Eksekusi script PHP melebihi batas waktu (timeout 130s)".into())
+        })?
     }
 }
 
@@ -350,13 +468,39 @@ mod tests {
             resolve_www_target(dir.path(), "/%2e%2e/secret"),
             WwwTarget::Forbidden
         );
+        assert_eq!(
+            resolve_www_target(dir.path(), "/C:/Windows/win.ini"),
+            WwwTarget::Forbidden
+        );
+        assert_eq!(
+            resolve_www_target(dir.path(), "/tugas1/index.php::$DATA"),
+            WwwTarget::Forbidden
+        );
+        assert_eq!(
+            resolve_www_target(dir.path(), "/tugas1/index.php."),
+            WwwTarget::Forbidden
+        );
+        assert_eq!(
+            resolve_www_target(dir.path(), "/tugas1/index.php%20"),
+            WwwTarget::Forbidden
+        );
+        assert_eq!(
+            resolve_www_target(dir.path(), "/CON.php"),
+            WwwTarget::Forbidden
+        );
+        assert_eq!(
+            resolve_www_target(dir.path(), "/tugas1"),
+            WwwTarget::Redirect("/tugas1/".into())
+        );
         assert!(matches!(
             resolve_www_target(dir.path(), "/style.css"),
-            WwwTarget::StaticFile(_)
+            WwwTarget::StaticFile(ref p) if !p.to_string_lossy().starts_with(r"\\?\")
         ));
         assert!(matches!(
             resolve_www_target(dir.path(), "/tugas1/"),
-            WwwTarget::PhpScript { ref script_name, .. } if script_name == "/tugas1/index.php"
+            WwwTarget::PhpScript { ref script_name, ref script_filename }
+                if script_name == "/tugas1/index.php"
+                && !script_filename.to_string_lossy().starts_with(r"\\?\")
         ));
     }
 
@@ -365,10 +509,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
+        let (wire_tx, wire_rx) = tokio::sync::oneshot::channel::<Vec<u8>>();
         tokio::spawn(async move {
             let (mut sock, _) = listener.accept().await.unwrap();
             let mut buf = [0u8; 4096];
-            let _ = sock.read(&mut buf).await.unwrap();
+            let n = sock.read(&mut buf).await.unwrap();
+            let _ = wire_tx.send(buf[..n].to_vec());
 
             let cgi_out =
                 b"Status: 201 Created\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}";
@@ -396,13 +542,26 @@ mod tests {
             request_uri: "/index.php".into(),
             query_string: String::new(),
             document_root: PathBuf::from("D:/www"),
+            server_port: 8080,
+            remote_addr: Some("127.0.0.1:51234".parse().unwrap()),
             content_type: None,
-            headers: Vec::new(),
+            headers: vec![
+                ("Host".into(), "localhost:8080".into()),
+                ("Proxy".into(), "http://attacker.invalid:9999".into()),
+            ],
             body: Bytes::new(),
         };
 
         let res = FastCgiClient::execute(addr, req).await.unwrap();
         assert_eq!(res.status, 201);
         assert_eq!(res.body.as_ref(), br#"{"ok":true}"#);
+
+        let sent = wire_rx.await.unwrap();
+        let sent_lossy = String::from_utf8_lossy(&sent);
+        assert!(sent_lossy.contains("REMOTE_ADDR127.0.0.1"));
+        assert!(sent_lossy.contains("SERVER_NAMElocalhost"));
+        assert!(sent_lossy.contains("SERVER_PORT8080"));
+        assert!(sent_lossy.contains("PHP_SELF/index.php"));
+        assert!(!sent_lossy.contains("HTTP_PROXY"));
     }
 }

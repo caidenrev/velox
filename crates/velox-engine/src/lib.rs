@@ -38,6 +38,7 @@ pub struct VeloxEngine {
     install_lock: Mutex<()>,
     installing_flag: AtomicBool,
     active_mariadb_port: RwLock<Option<u16>>,
+    php_fcgi_addr: Arc<RwLock<Option<SocketAddr>>>,
     web_handle: std::sync::Mutex<Option<WebServerHandle>>,
 }
 
@@ -55,12 +56,12 @@ impl VeloxEngine {
         let settings = ConfigStore::load_or_recover(&paths.config_dir)?;
         let log_hub = Arc::new(LogHub::new(500));
         log_hub.push(LogEntry::now(
-            ServiceId::Proxy,
+            ServiceId::Velox,
             false,
             format!("Folder project (www) siap di \"{}\"", paths.www_dir.display()),
         ));
         log_hub.push(LogEntry::now(
-            ServiceId::Proxy,
+            ServiceId::Velox,
             false,
             "Control Panel siap.".into(),
         ));
@@ -79,6 +80,7 @@ impl VeloxEngine {
             install_lock: Mutex::new(()),
             installing_flag: AtomicBool::new(false),
             active_mariadb_port: RwLock::new(None),
+            php_fcgi_addr: Arc::new(RwLock::new(None)),
             web_handle: std::sync::Mutex::new(None),
         }))
     }
@@ -158,24 +160,36 @@ impl VeloxEngine {
     }
 
     async fn install_single_unlocked(&self, kind: RuntimeKind) -> Result<(), EngineError> {
-        match kind {
-            RuntimeKind::Php if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) => {
-                let _ = self
-                    .supervisor
-                    .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
-                    .await;
-            }
-            RuntimeKind::MariaDb if self.supervisor.is_service_active(&ServiceId::MariaDb) => {
-                let port = self.effective_mariadb_shutdown_port();
-                let _ = self
-                    .mariadb
-                    .shutdown_graceful(&self.supervisor, &self.paths, port)
-                    .await;
-                if let Ok(mut active_port) = self.active_mariadb_port.write() {
-                    *active_port = None;
+        let mut restart_mariadb_after = false;
+        {
+            let _guard = self.lifecycle_lock.lock().await;
+            match kind {
+                RuntimeKind::Php => {
+                    if let Ok(mut slot) = self.php_fcgi_addr.write() {
+                        *slot = None;
+                    }
+                    if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
+                        let _ = self
+                            .supervisor
+                            .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
+                            .await;
+                    }
                 }
+                RuntimeKind::MariaDb
+                    if self.supervisor.is_service_active(&ServiceId::MariaDb) =>
+                {
+                    restart_mariadb_after = true;
+                    let port = self.effective_mariadb_shutdown_port();
+                    let _ = self
+                        .mariadb
+                        .shutdown_graceful(&self.supervisor, &self.paths, port)
+                        .await;
+                    if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                        *active_port = None;
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
 
         RuntimeBootstrapper::download_and_install(
@@ -183,7 +197,29 @@ impl VeloxEngine {
             &self.paths,
             self.bootstrap_progress_tx.clone(),
         )
-        .await
+        .await?;
+
+        // Hot-attach PHP FastCGI if Web Server is currently live, or resume MariaDB if reinstalled while running.
+        let _guard = self.lifecycle_lock.lock().await;
+        match kind {
+            RuntimeKind::Php if self.is_web_running() => {
+                let php_fcgi_port = self
+                    .settings
+                    .read()
+                    .map(|g| g.php_fcgi_port)
+                    .unwrap_or(9000);
+                start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port).await?;
+                if let Ok(mut slot) = self.php_fcgi_addr.write() {
+                    *slot = Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)));
+                }
+            }
+            RuntimeKind::MariaDb if restart_mariadb_after => {
+                self.start_mariadb_unlocked().await?;
+            }
+            _ => {}
+        }
+
+        Ok(())
     }
 
     pub async fn start_web_server(&self) -> Result<(), EngineError> {
@@ -213,7 +249,7 @@ impl VeloxEngine {
         let maria_ready = self.is_runtime_installed(RuntimeKind::MariaDb);
         if !php_ready && !maria_ready {
             return Err(EngineError::Runtime(
-                "PHP & MySQL belum terpasang. Klik tombol Install Semua (1-Klik) untuk memasang otomatis.".into(),
+                "PHP & MySQL belum terpasang. Klik tombol Install PHP & MySQL (1-Klik) untuk memasang otomatis.".into(),
             ));
         }
 
@@ -244,31 +280,39 @@ impl VeloxEngine {
             (s.http_port, s.php_fcgi_port)
         };
 
-        let php_fcgi_addr = if self.is_runtime_installed(RuntimeKind::Php) {
-            if !self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
-                start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port).await?;
-            }
-            Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)))
-        } else {
-            None
-        };
-
+        // Bind HTTP port first so a port-80 conflict never leaks a background php-cgi.exe process.
         let bind_addr = SocketAddr::from(([127, 0, 0, 1], http_port));
         let handle = LocalWebServer::start(
             bind_addr,
             self.paths.www_dir.clone(),
-            php_fcgi_addr,
+            self.php_fcgi_addr.clone(),
             self.log_hub.clone(),
         )
         .await
         .map_err(|e| {
             let msg = format!(
-                "Gagal menyalakan Web Server di port {http_port} ({e}). Kemungkinan port {http_port} sedang dipakai aplikasi lain—cek tab Netstat atau ganti port."
+                "Gagal menyalakan Web Server di port {http_port} ({e}). Kemungkinan port {http_port} sedang dipakai aplikasi lain—cek tab Netstat untuk klik Shift Port."
             );
             self.log_hub
                 .push(LogEntry::now(ServiceId::Proxy, true, msg.clone()));
             EngineError::Runtime(msg)
         })?;
+
+        if self.is_runtime_installed(RuntimeKind::Php) {
+            if !self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
+                if let Err(e) =
+                    start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port).await
+                {
+                    handle.stop().await;
+                    return Err(e);
+                }
+            }
+            if let Ok(mut slot) = self.php_fcgi_addr.write() {
+                *slot = Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)));
+            }
+        } else if let Ok(mut slot) = self.php_fcgi_addr.write() {
+            *slot = None;
+        }
 
         if let Ok(mut slot) = self.web_handle.lock() {
             *slot = Some(handle);
@@ -277,6 +321,9 @@ impl VeloxEngine {
     }
 
     async fn stop_web_unlocked(&self) -> Result<(), EngineError> {
+        if let Ok(mut slot) = self.php_fcgi_addr.write() {
+            *slot = None;
+        }
         let existing = self.web_handle.lock().ok().and_then(|mut g| g.take());
         if let Some(handle) = existing {
             handle.stop().await;
@@ -284,10 +331,6 @@ impl VeloxEngine {
         let _ = self
             .supervisor
             .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
-            .await;
-        let _ = self
-            .supervisor
-            .stop_service(&ServiceId::Proxy, Duration::from_secs(3))
             .await;
         Ok(())
     }
@@ -298,7 +341,7 @@ impl VeloxEngine {
         }
         if !self.is_runtime_installed(RuntimeKind::MariaDb) {
             return Err(EngineError::Runtime(
-                "MySQL (MariaDB) belum terpasang. Klik tombol Install di bagian Runtimes.".into(),
+                "MySQL (MariaDB) belum terpasang. Klik tombol Install untuk memasang otomatis.".into(),
             ));
         }
 

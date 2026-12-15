@@ -127,9 +127,14 @@ impl PortDoctor {
         unsafe {
             let handle = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
             if handle.is_null() {
+                let err = GetLastError();
+                if err == 5 {
+                    return Err(PortError::OsError(format!(
+                        "Akses ditolak Windows (PID {pid} berjalan sebagai Service Administrator). Klik Shift Port untuk pindah port otomatis, atau matikan service tersebut lewat Windows Services."
+                    )));
+                }
                 return Err(PortError::OsError(format!(
-                    "OpenProcess({pid}) failed with Win32 error {}",
-                    GetLastError()
+                    "Tidak dapat membuka proses PID {pid} (kode sistem {err}). Gunakan tombol Shift Port."
                 )));
             }
             let ok = TerminateProcess(handle, 1);
@@ -140,7 +145,7 @@ impl PortDoctor {
             CloseHandle(handle);
             if ok == 0 {
                 return Err(PortError::OsError(format!(
-                    "TerminateProcess({pid}) failed with Win32 error {err}"
+                    "Gagal menghentikan proses PID {pid} (kode sistem {err}). Gunakan tombol Shift Port."
                 )));
             }
             Ok(())

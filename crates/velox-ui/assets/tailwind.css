@@ -573,6 +573,9 @@ html, body {
   margin-top: 12px;
   height: 210px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
   padding: 12px 14px;
   border-radius: 14px;
   background-color: #111214;

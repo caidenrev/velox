@@ -129,8 +129,8 @@ fn run_tray_daemon(paths: VeloxPaths, start_minimized: bool) -> Result<(), Engin
     let _ipc_server = rt.block_on(IpcServer::bind_loopback(engine.clone(), &session_file))?;
 
     let menu = Menu::new();
-    let item_open = MenuItem::new("Open Velox Studio", true, None);
-    let item_start = MenuItem::new("Start Core Services", true, None);
+    let item_open = MenuItem::new("Open Velox Control Panel", true, None);
+    let item_start = MenuItem::new("Start All Services", true, None);
     let item_stop = MenuItem::new("Stop All Services", true, None);
     let item_quit = MenuItem::new("Quit Velox", true, None);
     let sep1 = PredefinedMenuItem::separator();
@@ -184,10 +184,31 @@ fn run_tray_daemon(paths: VeloxPaths, start_minimized: bool) -> Result<(), Engin
             if menu_ev.id == open_id {
                 ensure_studio_window_spawned(&mut studio_child);
             } else if menu_ev.id == start_id {
-                let eng = engine.clone();
-                rt.spawn(async move {
-                    let _ = eng.start_core_services().await;
-                });
+                use velox_engine::{
+                    log_hub::{LogEntry, ServiceId},
+                    runtimes::RuntimeKind,
+                };
+                if !engine.is_runtime_installed(RuntimeKind::Php)
+                    && !engine.is_runtime_installed(RuntimeKind::MariaDb)
+                {
+                    engine.log_hub.push(LogEntry::now(
+                        ServiceId::Velox,
+                        true,
+                        "PHP & MySQL belum terpasang. Silakan klik Install PHP & MySQL (1-Klik) di Control Panel.".into(),
+                    ));
+                    ensure_studio_window_spawned(&mut studio_child);
+                } else {
+                    let eng = engine.clone();
+                    rt.spawn(async move {
+                        if let Err(e) = eng.start_core_services().await {
+                            eng.log_hub.push(LogEntry::now(
+                                ServiceId::Velox,
+                                true,
+                                format!("Start All gagal: {e}"),
+                            ));
+                        }
+                    });
+                }
             } else if menu_ev.id == stop_id {
                 let eng = engine.clone();
                 rt.spawn(async move {
