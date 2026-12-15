@@ -52,14 +52,24 @@ impl RuntimeBootstrapper {
     pub fn install_from_zip_atomic(
         archive_path: &Path,
         target_dir: &Path,
-        required_exe: &str,
+        required_exes: &[&str],
     ) -> Result<(), EngineError> {
+        if required_exes.is_empty() {
+            return Err(EngineError::Runtime(
+                "at least one required executable must be specified".into(),
+            ));
+        }
+
         let parent = target_dir.parent().ok_or_else(|| {
             EngineError::Runtime(format!("invalid target runtime directory {target_dir:?}"))
         })?;
         fs::create_dir_all(parent)?;
 
-        let staging_outer = parent.join(".velox-extract-staging");
+        let parent_tag = parent
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "rt".into());
+        let staging_outer = parent.join(format!(".velox-extract-staging-{parent_tag}"));
         if staging_outer.exists() {
             fs::remove_dir_all(&staging_outer)?;
         }
@@ -93,10 +103,12 @@ impl RuntimeBootstrapper {
             }
 
             let effective_root = unwrap_single_top_folder(&staging_outer)?;
-            let expected_bin = effective_root.join(required_exe);
-            if !expected_bin.is_file() {
+            let found_any = required_exes
+                .iter()
+                .any(|rel| effective_root.join(rel).is_file());
+            if !found_any {
                 return Err(EngineError::Runtime(format!(
-                    "extracted archive missing required binary {required_exe}"
+                    "extracted archive missing required binary (expected one of {required_exes:?})"
                 )));
             }
             Ok(effective_root)
@@ -110,7 +122,7 @@ impl RuntimeBootstrapper {
             }
         };
 
-        let backup_dir = parent.join(".velox-prev-runtime");
+        let backup_dir = parent.join(format!(".velox-prev-runtime-{parent_tag}"));
         if backup_dir.exists() {
             let _ = fs::remove_dir_all(&backup_dir);
         }
@@ -138,19 +150,24 @@ impl RuntimeBootstrapper {
         paths: &VeloxPaths,
         progress_tx: watch::Sender<Option<DownloadProgress>>,
     ) -> Result<(), EngineError> {
-        let (url, target_dir, required_exe, slug) = match kind {
+        let (url, target_dir, required_exes, slug): (
+            String,
+            PathBuf,
+            &'static [&'static str],
+            &'static str,
+        ) = match kind {
             RuntimeKind::Php => (
                 std::env::var("VELOX_PHP_ZIP_URL")
                     .unwrap_or_else(|_| DEFAULT_PHP_WIN64_ZIP_URL.to_string()),
                 paths.bin_php.clone(),
-                "php-cgi.exe",
+                &["php-cgi.exe"],
                 "php",
             ),
             RuntimeKind::MariaDb => (
                 std::env::var("VELOX_MARIADB_ZIP_URL")
                     .unwrap_or_else(|_| DEFAULT_MARIADB_WIN64_ZIP_URL.to_string()),
                 paths.bin_mariadb.clone(),
-                "bin/mysqld.exe",
+                &["bin/mysqld.exe", "bin/mariadbd.exe"],
                 "mariadb",
             ),
         };
@@ -229,7 +246,7 @@ impl RuntimeBootstrapper {
 
             let zip_for_extract = zip_path.clone();
             tokio::task::spawn_blocking(move || {
-                Self::install_from_zip_atomic(&zip_for_extract, &target_dir, required_exe)
+                Self::install_from_zip_atomic(&zip_for_extract, &target_dir, required_exes)
             })
             .await
             .map_err(|e| EngineError::Runtime(format!("extract task panicked: {e}")))??;
@@ -276,6 +293,12 @@ fn normalize_ini_path(path: &Path) -> String {
 pub struct ConfigTemplates;
 
 impl ConfigTemplates {
+    /// Stores Velox's managed `my.ini` in `config_dir` outside `data_mariadb` so
+    /// first-run `mariadb-install-db.exe` sees a genuinely empty `datadir` and never overwrites Velox settings.
+    pub fn my_ini_path(paths: &VeloxPaths) -> PathBuf {
+        paths.config_dir.join("mariadb-my.ini")
+    }
+
     pub fn render_my_ini(paths: &VeloxPaths, port: u16) -> String {
         let basedir = normalize_ini_path(&paths.bin_mariadb);
         let datadir = normalize_ini_path(&paths.data_mariadb);
@@ -375,24 +398,29 @@ impl MariaDbManager {
         paths: &VeloxPaths,
         port: u16,
     ) -> Result<u32, EngineError> {
-        let mysqld = Self::resolve_binary(&paths.bin_mariadb, &["mysqld.exe", "mariadbd.exe"])
+        let mysqld = Self::resolve_binary(&paths.bin_mariadb, &["mariadbd.exe", "mysqld.exe"])
             .ok_or_else(|| {
-                EngineError::Runtime("MariaDB binary (mysqld.exe) is not installed yet".into())
+                EngineError::Runtime(
+                    "MariaDB binary (mariadbd.exe / mysqld.exe) is not installed yet".into(),
+                )
             })?;
 
         fs::create_dir_all(&paths.data_mariadb)?;
+        fs::create_dir_all(&paths.config_dir)?;
         Self::clean_stale_pid(&paths.data_mariadb, is_live_mysqld_process)?;
 
-        let my_ini_path = paths.data_mariadb.join("my.ini");
+        let my_ini_path = ConfigTemplates::my_ini_path(paths);
+
+        if !paths.data_mariadb.join("mysql").is_dir() {
+            initialize_mariadb_datadir(paths, &mysqld, &my_ini_path, port, supervisor).await?;
+        }
+
+        // Write Velox's authoritative my.ini outside datadir right before daemon spawn.
         let my_ini_body = ConfigTemplates::render_my_ini(paths, port);
         {
             let mut f = File::create(&my_ini_path)?;
             f.write_all(my_ini_body.as_bytes())?;
             f.sync_all()?;
-        }
-
-        if !paths.data_mariadb.join("mysql").is_dir() {
-            initialize_mariadb_datadir(paths, &mysqld, &my_ini_path).await?;
         }
 
         let mut cmd = Command::new(&mysqld);
@@ -408,9 +436,27 @@ impl MariaDbManager {
         paths: &VeloxPaths,
         port: u16,
     ) -> Result<(), EngineError> {
+        let _ = self
+            .shutdown_graceful_checked(supervisor, paths, port)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn shutdown_graceful_checked(
+        &self,
+        supervisor: &JobSupervisor,
+        paths: &VeloxPaths,
+        port: u16,
+    ) -> Result<bool, EngineError> {
+        if !supervisor.is_service_active(&ServiceId::MariaDb) {
+            return Ok(false);
+        }
+
+        let mut invoked_admin = false;
         if let Some(admin_exe) =
             Self::resolve_binary(&paths.bin_mariadb, &["mariadb-admin.exe", "mysqladmin.exe"])
         {
+            invoked_admin = true;
             let mut cmd = Command::new(admin_exe);
             cmd.creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::null())
@@ -426,15 +472,15 @@ impl MariaDbManager {
                 ]);
 
             if let Ok(mut child) = cmd.spawn() {
-                let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
             }
         }
 
         let result = supervisor
-            .stop_service(&ServiceId::MariaDb, Duration::from_secs(10))
+            .wait_for_exit_or_kill(&ServiceId::MariaDb, Duration::from_secs(10))
             .await;
         let _ = Self::clean_stale_pid(&paths.data_mariadb, is_live_mysqld_process);
-        result
+        result.map(|()| invoked_admin)
     }
 }
 
@@ -458,31 +504,55 @@ async fn initialize_mariadb_datadir(
     paths: &VeloxPaths,
     mysqld: &Path,
     my_ini_path: &Path,
+    port: u16,
+    supervisor: &JobSupervisor,
 ) -> Result<(), EngineError> {
+    // Remove any stale my.ini inside datadir if left over from an earlier incomplete attempt.
+    let stray_ini = paths.data_mariadb.join("my.ini");
+    if stray_ini.is_file() {
+        let _ = fs::remove_file(&stray_ini);
+    }
+
     if let Some(install_db) = MariaDbManager::resolve_binary(
         &paths.bin_mariadb,
         &["mariadb-install-db.exe", "mysql_install_db.exe"],
     ) {
-        let status = Command::new(install_db)
+        let output = Command::new(&install_db)
             .creation_flags(CREATE_NO_WINDOW)
             .arg(format!("--datadir={}", paths.data_mariadb.display()))
-            .status()
+            .arg(format!("--port={port}"))
+            .output()
             .await?;
-        if status.success() {
-            return Ok(());
+
+        let stderr_text = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !stderr_text.is_empty() {
+            supervisor.push_log(LogEntry::now(ServiceId::MariaDb, true, stderr_text.clone()));
         }
+        if !output.status.success() {
+            return Err(EngineError::Runtime(format!(
+                "mariadb-install-db failed ({}): {}",
+                output.status, stderr_text
+            )));
+        }
+        return Ok(());
     }
 
-    let status = Command::new(mysqld)
+    // Fallback exclusively for manually provided Oracle MySQL binaries that lack mariadb-install-db.exe.
+    let my_ini_body = ConfigTemplates::render_my_ini(paths, port);
+    fs::write(my_ini_path, my_ini_body.as_bytes())?;
+
+    let output = Command::new(mysqld)
         .creation_flags(CREATE_NO_WINDOW)
         .arg(format!("--defaults-file={}", my_ini_path.display()))
         .arg("--initialize-insecure")
-        .status()
+        .output()
         .await?;
 
-    if !status.success() {
+    if !output.status.success() {
+        let stderr_text = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(EngineError::Runtime(format!(
-            "MariaDB data directory initialization failed with {status}"
+            "Database data directory initialization failed ({}): {}",
+            output.status, stderr_text
         )));
     }
     Ok(())
@@ -516,27 +586,18 @@ pub async fn start_php_fastcgi(
         .arg("-c")
         .arg(&php_ini_path);
 
-    supervisor
-        .log_info(
-            ServiceId::PhpFastCgi,
-            format!("Starting PHP FastCGI on 127.0.0.1:{port}"),
-        );
+    supervisor.push_log(LogEntry::now(
+        ServiceId::PhpFastCgi,
+        false,
+        format!("Starting PHP FastCGI on 127.0.0.1:{port}"),
+    ));
     supervisor.spawn_managed(ServiceId::PhpFastCgi, cmd).await
-}
-
-trait SupervisorLogExt {
-    fn log_info(&self, id: ServiceId, msg: String);
-}
-
-impl SupervisorLogExt for JobSupervisor {
-    fn log_info(&self, id: ServiceId, msg: String) {
-        self.push_log(LogEntry::now(id, false, msg));
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use zip::write::SimpleFileOptions;
 
     #[test]
@@ -580,9 +641,12 @@ mod tests {
         std::fs::write(&bad_zip, b"not a zip").unwrap();
         let target = dir.path().join("bin").join("php").join("current");
 
-        assert!(
-            RuntimeBootstrapper::install_from_zip_atomic(&bad_zip, &target, "php-cgi.exe").is_err()
-        );
+        assert!(RuntimeBootstrapper::install_from_zip_atomic(
+            &bad_zip,
+            &target,
+            &["php-cgi.exe"]
+        )
+        .is_err());
         assert!(!target.exists());
     }
 
@@ -604,9 +668,69 @@ mod tests {
         }
 
         let target = dir.path().join("bin").join("mariadb").join("current");
-        RuntimeBootstrapper::install_from_zip_atomic(&zip_path, &target, "bin/mysqld.exe")
+        RuntimeBootstrapper::install_from_zip_atomic(&zip_path, &target, &["bin/mysqld.exe"])
             .unwrap();
         assert!(target.join("bin/mysqld.exe").is_file());
         assert!(target.join("bin/mysqladmin.exe").is_file());
+    }
+
+    #[test]
+    fn accepts_mariadbd_exe_as_valid_mariadb_binary_in_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("mariadb11.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("mariadb-11.4.4-winx64/bin/mariadbd.exe", opts)
+                .unwrap();
+            zip.write_all(b"MZ-fake-mariadbd").unwrap();
+            zip.finish().unwrap();
+        }
+
+        let target = dir.path().join("bin").join("mariadb").join("current");
+        RuntimeBootstrapper::install_from_zip_atomic(
+            &zip_path,
+            &target,
+            &["bin/mysqld.exe", "bin/mariadbd.exe"],
+        )
+        .unwrap();
+        assert!(target.join("bin/mariadbd.exe").is_file());
+    }
+
+    #[test]
+    fn stores_my_ini_outside_datadir_so_fresh_datadir_stays_empty_for_install_db() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = VeloxPaths::resolve(tmp.path(), tmp.path());
+        let ini_path = ConfigTemplates::my_ini_path(&paths);
+        assert!(
+            !ini_path.starts_with(&paths.data_mariadb),
+            "my.ini must not live inside data_mariadb or mariadb-install-db fails on non-empty dir: {ini_path:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_graceful_skips_admin_command_when_mariadb_not_managed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = VeloxPaths::resolve(tmp.path(), tmp.path());
+        paths.ensure_dirs().unwrap();
+        let bin_dir = paths.bin_mariadb.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(
+            bin_dir.join("mariadb-admin.exe"),
+            b"not-a-valid-pe-if-spawned",
+        )
+        .unwrap();
+
+        let hub = Arc::new(crate::log_hub::LogHub::new(32));
+        let sup = JobSupervisor::new(hub).unwrap();
+        let ran_admin = MariaDbManager
+            .shutdown_graceful_checked(&sup, &paths, 3306)
+            .await
+            .unwrap();
+        assert!(
+            !ran_admin,
+            "shutdown_graceful must NOT run mariadb-admin shutdown when Velox MariaDB is not active"
+        );
     }
 }

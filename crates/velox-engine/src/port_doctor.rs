@@ -14,7 +14,9 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_LISTEN, TCP_TABLE_OWNER_PID_LISTENER,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+};
 
 use crate::error::PortError;
 
@@ -123,7 +125,7 @@ impl PortDoctor {
         }
 
         unsafe {
-            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            let handle = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
             if handle.is_null() {
                 return Err(PortError::OsError(format!(
                     "OpenProcess({pid}) failed with Win32 error {}",
@@ -132,6 +134,9 @@ impl PortDoctor {
             }
             let ok = TerminateProcess(handle, 1);
             let err = GetLastError();
+            if ok != 0 {
+                let _ = WaitForSingleObject(handle, 1500);
+            }
             CloseHandle(handle);
             if ok == 0 {
                 return Err(PortError::OsError(format!(
@@ -354,5 +359,38 @@ mod tests {
         let next = PortDoctor::find_next_free_port(occupied).unwrap();
         assert_ne!(next, occupied);
         assert!(next > occupied);
+    }
+
+    #[test]
+    fn kill_process_terminates_and_waits_for_spawned_child_exit() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+        use windows_sys::Win32::System::Threading::{
+            CREATE_NO_WINDOW, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+        };
+
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+
+        PortDoctor::kill_process(pid, std::process::id()).unwrap();
+
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | 0x0010_0000, 0, pid);
+            if !h.is_null() {
+                let wait_rc = WaitForSingleObject(h, 0);
+                CloseHandle(h);
+                assert_ne!(
+                    wait_rc, WAIT_TIMEOUT,
+                    "kill_process must wait for target PID teardown before returning"
+                );
+            }
+        }
+        let _ = child.wait();
     }
 }

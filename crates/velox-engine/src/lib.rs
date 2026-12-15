@@ -6,6 +6,7 @@ pub mod port_doctor;
 pub mod runtimes;
 pub mod supervisor;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use runtimes::{
 };
 use supervisor::{JobSupervisor, ServiceState};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 
 pub struct VeloxEngine {
     pub paths: VeloxPaths,
@@ -28,6 +29,18 @@ pub struct VeloxEngine {
     pub mariadb: MariaDbManager,
     pub bootstrap_progress_tx: watch::Sender<Option<DownloadProgress>>,
     pub bootstrap_progress_rx: watch::Receiver<Option<DownloadProgress>>,
+    lifecycle_lock: Mutex<()>,
+    install_lock: Mutex<()>,
+    installing_flag: AtomicBool,
+    active_mariadb_port: RwLock<Option<u16>>,
+}
+
+struct AtomicFlagReset<'a>(&'a AtomicBool);
+
+impl Drop for AtomicFlagReset<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl VeloxEngine {
@@ -45,20 +58,58 @@ impl VeloxEngine {
             mariadb: MariaDbManager,
             bootstrap_progress_tx,
             bootstrap_progress_rx,
+            lifecycle_lock: Mutex::new(()),
+            install_lock: Mutex::new(()),
+            installing_flag: AtomicBool::new(false),
+            active_mariadb_port: RwLock::new(None),
         }))
     }
 
     pub fn is_runtime_installed(&self, kind: RuntimeKind) -> bool {
         match kind {
             RuntimeKind::Php => self.paths.bin_php.join("php-cgi.exe").is_file(),
-            RuntimeKind::MariaDb => {
-                MariaDbManager::resolve_binary(&self.paths.bin_mariadb, &["mysqld.exe", "mariadbd.exe"])
-                    .is_some()
-            }
+            RuntimeKind::MariaDb => MariaDbManager::resolve_binary(
+                &self.paths.bin_mariadb,
+                &["mariadbd.exe", "mysqld.exe"],
+            )
+            .is_some(),
         }
     }
 
+    pub fn is_install_in_progress(&self) -> bool {
+        self.installing_flag.load(Ordering::SeqCst)
+    }
+
+    pub fn active_mariadb_port(&self) -> Option<u16> {
+        self.active_mariadb_port.read().ok().and_then(|g| *g)
+    }
+
     pub async fn install_runtime(&self, kind: RuntimeKind) -> Result<(), EngineError> {
+        let _install_guard = self.install_lock.lock().await;
+        self.installing_flag.store(true, Ordering::SeqCst);
+        let _reset = AtomicFlagReset(&self.installing_flag);
+
+        // Stop the target runtime cleanly before overwriting binaries on disk during reinstall.
+        match kind {
+            RuntimeKind::Php if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) => {
+                let _ = self
+                    .supervisor
+                    .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
+                    .await;
+            }
+            RuntimeKind::MariaDb if self.supervisor.is_service_active(&ServiceId::MariaDb) => {
+                let port = self.effective_mariadb_shutdown_port();
+                let _ = self
+                    .mariadb
+                    .shutdown_graceful(&self.supervisor, &self.paths, port)
+                    .await;
+                if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                    *active_port = None;
+                }
+            }
+            _ => {}
+        }
+
         RuntimeBootstrapper::download_and_install(
             kind,
             &self.paths,
@@ -68,12 +119,13 @@ impl VeloxEngine {
     }
 
     pub async fn start_core_services(&self) -> Result<(), EngineError> {
+        let _guard = self.lifecycle_lock.lock().await;
         let (mariadb_port, php_fcgi_port) = {
-            let guard = self
+            let s = self
                 .settings
                 .read()
                 .map_err(|_| EngineError::Runtime("settings lock poisoned".into()))?;
-            (guard.mariadb_port, guard.php_fcgi_port)
+            (s.mariadb_port, s.php_fcgi_port)
         };
 
         let mut started_any = false;
@@ -81,6 +133,9 @@ impl VeloxEngine {
             self.mariadb
                 .start(&self.supervisor, &self.paths, mariadb_port)
                 .await?;
+            if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                *active_port = Some(mariadb_port);
+            }
             started_any = true;
         }
         if self.is_runtime_installed(RuntimeKind::Php) {
@@ -98,11 +153,8 @@ impl VeloxEngine {
     }
 
     pub async fn stop_all_services(&self) -> Result<(), EngineError> {
-        let mariadb_port = self
-            .settings
-            .read()
-            .map(|g| g.mariadb_port)
-            .unwrap_or(3306);
+        let _guard = self.lifecycle_lock.lock().await;
+        let mariadb_port = self.effective_mariadb_shutdown_port();
 
         let _ = self
             .supervisor
@@ -115,19 +167,56 @@ impl VeloxEngine {
         self.mariadb
             .shutdown_graceful(&self.supervisor, &self.paths, mariadb_port)
             .await?;
+        if let Ok(mut active_port) = self.active_mariadb_port.write() {
+            *active_port = None;
+        }
         Ok(())
     }
 
-    pub fn shift_mariadb_port(&self) -> Result<u16, EngineError> {
-        let mut guard = self
-            .settings
-            .write()
-            .map_err(|_| EngineError::Runtime("settings lock poisoned".into()))?;
-        let candidate_start = guard.mariadb_port.saturating_add(1);
-        let next_port = PortDoctor::find_next_free_port(candidate_start)?;
-        guard.mariadb_port = next_port;
-        ConfigStore::save_atomic(&self.paths.config_dir, &guard)?;
+    pub async fn shift_mariadb_port(&self) -> Result<u16, EngineError> {
+        let _guard = self.lifecycle_lock.lock().await;
+        let was_running = self.supervisor.is_service_active(&ServiceId::MariaDb);
+        if was_running {
+            let old_port = self.effective_mariadb_shutdown_port();
+            self.mariadb
+                .shutdown_graceful(&self.supervisor, &self.paths, old_port)
+                .await?;
+            if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                *active_port = None;
+            }
+        }
+
+        let next_port = {
+            let mut s = self
+                .settings
+                .write()
+                .map_err(|_| EngineError::Runtime("settings lock poisoned".into()))?;
+            let candidate_start = s.mariadb_port.saturating_add(1);
+            let free = PortDoctor::find_next_free_port(candidate_start)?;
+            s.mariadb_port = free;
+            ConfigStore::save_atomic(&self.paths.config_dir, &s)?;
+            free
+        };
+
+        if was_running {
+            self.mariadb
+                .start(&self.supervisor, &self.paths, next_port)
+                .await?;
+            if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                *active_port = Some(next_port);
+            }
+        }
+
         Ok(next_port)
+    }
+
+    fn effective_mariadb_shutdown_port(&self) -> u16 {
+        self.active_mariadb_port().unwrap_or_else(|| {
+            self.settings
+                .read()
+                .map(|g| g.mariadb_port)
+                .unwrap_or(3306)
+        })
     }
 
     pub fn set_theme(&self, theme: ThemeMode) -> Result<(), EngineError> {
@@ -180,16 +269,18 @@ impl VeloxEngine {
 mod tests {
     use super::*;
 
-    #[test]
-    fn engine_shifts_and_persists_mariadb_port_and_checks_runtime_presence() {
+    #[tokio::test]
+    async fn engine_shifts_and_persists_mariadb_port_and_checks_runtime_presence() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = VeloxPaths::resolve(tmp.path(), tmp.path());
         let engine = VeloxEngine::new(paths.clone()).unwrap();
 
         assert!(!engine.is_runtime_installed(RuntimeKind::Php));
         assert!(!engine.is_runtime_installed(RuntimeKind::MariaDb));
+        assert_eq!(engine.active_mariadb_port(), None);
+        assert!(!engine.is_install_in_progress());
 
-        let new_port = engine.shift_mariadb_port().unwrap();
+        let new_port = engine.shift_mariadb_port().await.unwrap();
         assert!(new_port >= 3307);
 
         let reloaded = ConfigStore::load_or_recover(&paths.config_dir).unwrap();

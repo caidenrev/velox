@@ -166,6 +166,22 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
     }
 }
 
+async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
+    tokio::task::spawn_blocking(move || capture_snapshot(&engine))
+        .await
+        .unwrap_or_else(|_| EngineSnapshot {
+            settings: AppSettings::default(),
+            php_installed: false,
+            mariadb_installed: false,
+            php_state: ServiceState::Stopped,
+            mariadb_state: ServiceState::Stopped,
+            proxy_state: ServiceState::Stopped,
+            daemon_memory_bytes: 0,
+            ports: Vec::new(),
+            download_progress: None,
+        })
+}
+
 async fn handle_connection(
     stream: TcpStream,
     engine: Arc<VeloxEngine>,
@@ -196,28 +212,39 @@ async fn handle_connection(
 
 async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcResponse {
     match request {
-        IpcRequest::GetSnapshot => IpcResponse::Snapshot(capture_snapshot(&engine)),
+        IpcRequest::GetSnapshot => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
         IpcRequest::SetTheme(mode) => match engine.set_theme(mode) {
-            Ok(()) => IpcResponse::Snapshot(capture_snapshot(&engine)),
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
         IpcRequest::StartCoreServices => match engine.start_core_services().await {
-            Ok(()) => IpcResponse::Snapshot(capture_snapshot(&engine)),
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
         IpcRequest::StopAllServices => match engine.stop_all_services().await {
-            Ok(()) => IpcResponse::Snapshot(capture_snapshot(&engine)),
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
-        IpcRequest::KillPortPid(pid) => match PortDoctor::kill_process(pid, std::process::id()) {
-            Ok(()) => IpcResponse::Snapshot(capture_snapshot(&engine)),
-            Err(e) => IpcResponse::Error(e.to_string()),
-        },
-        IpcRequest::ShiftMariaDbPort => match engine.shift_mariadb_port() {
+        IpcRequest::KillPortPid(pid) => {
+            let self_pid = std::process::id();
+            let kill_res =
+                tokio::task::spawn_blocking(move || PortDoctor::kill_process(pid, self_pid)).await;
+            match kill_res {
+                Ok(Ok(())) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+                Ok(Err(e)) => IpcResponse::Error(e.to_string()),
+                Err(e) => IpcResponse::Error(format!("kill task panicked: {e}")),
+            }
+        }
+        IpcRequest::ShiftMariaDbPort => match engine.shift_mariadb_port().await {
             Ok(port) => IpcResponse::PortShifted(port),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
         IpcRequest::InstallRuntime(kind) => {
+            if engine.is_install_in_progress() {
+                return IpcResponse::Error(
+                    "Another runtime installation is already in progress".into(),
+                );
+            }
             let eng = engine.clone();
             tokio::spawn(async move {
                 let _ = eng.install_runtime(kind).await;

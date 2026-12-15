@@ -70,6 +70,10 @@ pub fn RuntimeSetupModal(
     on_install: EventHandler<RuntimeKind>,
     on_close: EventHandler<()>,
 ) -> Element {
+    let install_busy = matches!(
+        progress.as_ref().map(|p| &p.phase),
+        Some(BootstrapPhase::Downloading | BootstrapPhase::Extracting)
+    );
     let progress_text = progress.as_ref().map(|p| {
         let mb = p.downloaded_bytes as f64 / (1024.0 * 1024.0);
         let pct = p
@@ -127,6 +131,7 @@ pub fn RuntimeSetupModal(
                         button {
                             r#type: "button",
                             class: "btn-primary-pill btn-sm",
+                            disabled: install_busy,
                             onclick: move |_| on_install.call(RuntimeKind::Php),
                             if php_installed { "Reinstall PHP" } else { "Download & Install" }
                         }
@@ -147,6 +152,7 @@ pub fn RuntimeSetupModal(
                         button {
                             r#type: "button",
                             class: "btn-primary-pill btn-sm",
+                            disabled: install_busy,
                             onclick: move |_| on_install.call(RuntimeKind::MariaDb),
                             if mariadb_installed { "Reinstall MariaDB" } else { "Download & Install" }
                         }

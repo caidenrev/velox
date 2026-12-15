@@ -90,24 +90,27 @@ pub fn PortDoctorView(
                                     }
                                     td {
                                         if let Some(ref owner) = item.owner {
-                                            if item.conflict && owner.pid > 4 {
-                                                {
-                                                    let pid = owner.pid;
-                                                    rsx! {
-                                                        button {
-                                                            r#type: "button",
-                                                            class: "btn-danger-pill btn-sm",
-                                                            onclick: move |_| on_kill_pid.call(pid),
-                                                            "Kill PID {pid}"
+                                            div { class: "row-actions",
+                                                if item.conflict && owner.pid > 4 {
+                                                    {
+                                                        let pid = owner.pid;
+                                                        rsx! {
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-danger-pill btn-sm",
+                                                                onclick: move |_| on_kill_pid.call(pid),
+                                                                "Kill PID {pid}"
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            } else if item.port == mariadb_port && item.conflict {
-                                                button {
-                                                    r#type: "button",
-                                                    class: "btn-outline-pill btn-sm",
-                                                    onclick: move |_| on_shift_mariadb.call(()),
-                                                    "Shift Port"
+                                                if item.port == mariadb_port && item.conflict {
+                                                    button {
+                                                        r#type: "button",
+                                                        class: "btn-outline-pill btn-sm",
+                                                        onclick: move |_| on_shift_mariadb.call(()),
+                                                        "Shift Port"
+                                                    }
                                                 }
                                             }
                                         }

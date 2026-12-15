@@ -43,8 +43,9 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let mut runtimes_open = use_signal(|| false);
     let mut logs_buf = use_signal(Vec::<LogEntry>::new);
     let mut status_banner = use_signal(|| None::<String>);
+    let mut is_busy = use_signal(|| false);
 
-    // Background polling ticker refreshing snapshot when downloads or services transition.
+    // Background polling ticker refreshing snapshot (and live logs while drawer is open).
     {
         let poll_client = client.clone();
         use_future(move || {
@@ -54,6 +55,13 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     if let Ok(fresh) = poll_client.get_snapshot().await {
                         snapshot.set(fresh);
+                    }
+                    if *logs_open.read() {
+                        if let Ok(IpcResponse::Logs(entries)) =
+                            poll_client.call(IpcRequest::RecentLogs(None)).await
+                        {
+                            logs_buf.set(entries);
+                        }
                     }
                 }
             }
@@ -93,6 +101,10 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_toggle_all = client.clone();
     let on_toggle_all_services = move |_| {
+        if *is_busy.read() {
+            return;
+        }
+        is_busy.set(true);
         let c = client_toggle_all.clone();
         let req = if any_running {
             IpcRequest::StopAllServices
@@ -108,6 +120,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                 Ok(_) => {}
                 Err(e) => status_banner.set(Some(e.to_string())),
             }
+            is_busy.set(false);
         });
     };
 
@@ -216,11 +229,14 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     on_toggle_all_services,
                 }
 
+                if let Some(msg) = status_banner.read().clone() {
+                    div { class: "notice-banner", "{msg}" }
+                }
+
                 match *active_tab.read() {
                     ActiveTab::Dashboard => rsx! {
                         DashboardView {
                             snapshot: snap.clone(),
-                            status_banner: status_banner.read().clone(),
                             on_open_runtimes: move |_| runtimes_open.set(true),
                             on_open_logs: {
                                 let fetch_logs = fetch_logs.clone();
@@ -351,5 +367,75 @@ mod tests {
         assert!(html.contains("API Tester"));
         assert!(html.contains("Database"));
         assert!(html.contains("Port Doctor"));
+    }
+
+    #[test]
+    fn renders_both_kill_and_shift_buttons_on_mariadb_conflict() {
+        use velox_engine::port_doctor::{PortOwner, PortStatus};
+
+        #[component]
+        fn PortDoctorHarness() -> Element {
+            let ports = vec![PortStatus {
+                port: 3306,
+                label: "MariaDB Server".into(),
+                owner: Some(PortOwner {
+                    port: 3306,
+                    pid: 4567,
+                    process_name: "mysqld.exe".into(),
+                    exe_path: None,
+                    is_velox_managed: false,
+                }),
+                conflict: true,
+            }];
+            rsx! {
+                PortDoctorView {
+                    ports,
+                    mariadb_port: 3306,
+                    on_refresh: move |_| {},
+                    on_kill_pid: move |_| {},
+                    on_shift_mariadb: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(PortDoctorHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Kill PID 4567"));
+        assert!(
+            html.contains(">Shift Port<"),
+            "MariaDB conflict row with PID > 4 must still render inline Shift Port action, got: {html}"
+        );
+    }
+
+    #[test]
+    fn disables_install_buttons_while_bootstrap_in_progress() {
+        use velox_engine::runtimes::{BootstrapPhase, DownloadProgress};
+
+        #[component]
+        fn ModalHarness() -> Element {
+            rsx! {
+                RuntimeSetupModal {
+                    php_installed: false,
+                    mariadb_installed: false,
+                    progress: Some(DownloadProgress {
+                        kind: RuntimeKind::Php,
+                        downloaded_bytes: 1024,
+                        total_bytes: Some(4096),
+                        phase: BootstrapPhase::Downloading,
+                    }),
+                    on_install: move |_| {},
+                    on_close: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(ModalHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            html.contains("disabled"),
+            "RuntimeSetupModal must disable install buttons while download/extract is active, got: {html}"
+        );
     }
 }

@@ -27,7 +27,6 @@ fn state_badge_text(installed: bool, state: &ServiceState) -> (&'static str, &'s
 #[component]
 pub fn DashboardView(
     snapshot: EngineSnapshot,
-    status_banner: Option<String>,
     on_open_runtimes: EventHandler<()>,
     on_open_logs: EventHandler<()>,
     on_navigate: EventHandler<ActiveTab>,
@@ -64,10 +63,6 @@ pub fn DashboardView(
                     span { class: "font-semibold", "Tray Mode Ready" }
                     span { class: "muted-text", "· 0 MB UI when closed" }
                 }
-            }
-
-            if let Some(msg) = status_banner {
-                div { class: "notice-banner", "{msg}" }
             }
 
             div { class: "sub-controls-row",
