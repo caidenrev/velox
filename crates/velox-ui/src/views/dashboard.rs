@@ -763,18 +763,16 @@ pub fn DashboardView(
                 match *bottom_tab.read() {
                     BottomTab::Console => rsx! {
                         div { class: "log-console-fixed",
-                            div {
-                                if filtered_logs.is_empty() {
-                                    div { class: "log-line muted-text", "Belum ada aktivitas pada filter ini." }
-                                } else {
-                                    for (idx, entry) in filtered_logs.iter().enumerate() {
-                                        div {
-                                            key: "{idx}-{entry.timestamp_ms}",
-                                            class: if entry.is_stderr { "log-line log-line-err" } else { "log-line" },
-                                            span { class: "log-time tabular-nums", "{format_local_hms(entry.timestamp_ms)}" }
-                                            span { class: "log-tag", "[{format_log_tag(&entry.source)}]" }
-                                            span { "{entry.line}" }
-                                        }
+                            if filtered_logs.is_empty() {
+                                div { class: "log-line muted-text", "Belum ada aktivitas pada filter ini." }
+                            } else {
+                                for (idx, entry) in filtered_logs.iter().enumerate() {
+                                    div {
+                                        key: "{idx}-{entry.timestamp_ms}",
+                                        class: if entry.is_stderr { "log-line log-line-err" } else { "log-line" },
+                                        span { class: "log-time tabular-nums", "{format_local_hms(entry.timestamp_ms)}" }
+                                        span { class: "log-tag", "[{format_log_tag(&entry.source)}]" }
+                                        span { "{entry.line}" }
                                     }
                                 }
                             }

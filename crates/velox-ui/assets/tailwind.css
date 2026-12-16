@@ -631,29 +631,31 @@ html, body {
 
 .log-console-fixed {
   margin-top: 12px;
-  height: 210px;
+  height: 240px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background-color: #111214;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  color: #E5E7EB;
+  overflow-x: auto;
+  display: block;
+  padding: 6px 6px 4px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  background: transparent;
+  color: #1F2328;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .velox-shell[data-theme="dark"] .log-console-fixed {
-  background-color: #0C0D0F;
+  border-top-color: rgba(255, 255, 255, 0.07);
+  background: transparent;
+  color: #E5E7EB;
 }
 
-.log-line { white-space: pre-wrap; word-break: break-word; margin-bottom: 3px; }
-.log-line-err { color: #FCA5A5; }
+.log-line { white-space: pre; margin-bottom: 3px; }
+.log-line-err { color: #DC2626; }
+.velox-shell[data-theme="dark"] .log-line-err { color: #FCA5A5; }
 .log-time { color: #6B7280; margin-right: 8px; }
-.log-tag { color: #4ADE80; margin-right: 8px; font-weight: 600; }
+.log-tag { color: #16A34A; margin-right: 8px; font-weight: 600; }
+.velox-shell[data-theme="dark"] .log-tag { color: #4ADE80; }
 
 /* Progress Bar & Modal */
 .progress-box {
