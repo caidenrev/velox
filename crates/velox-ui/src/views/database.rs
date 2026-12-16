@@ -381,7 +381,7 @@ pub fn DatabaseView(
     let mut reload_dbs_btn = reload_databases.clone();
 
     rsx! {
-        main { class: "velox-main",
+        main { class: "velox-main velox-main-locked",
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "Database Studio" }
@@ -526,7 +526,7 @@ pub fn DatabaseView(
 
                 // Right 9-col Workspace: Table Editor | SQL Editor | Auto-ERD | Structure
                 div { class: "db-main-col",
-                    article { class: "bento-card",
+                    article { class: "bento-card db-workspace-card",
                         div { class: "section-header-inline",
                             div { class: "segmented-group",
                                 button {
@@ -566,7 +566,8 @@ pub fn DatabaseView(
                             }
                         }
 
-                        match *active_tab.read() {
+                        div { class: "db-workspace-scroll",
+                            match *active_tab.read() {
                             DbWorkspaceTab::TableEditor => rsx! {
                                 if let Some(tp) = table_page.read().clone() {
                                     div { class: "section-header-inline mt-4",
@@ -1098,6 +1099,7 @@ pub fn DatabaseView(
                                     }
                                 }
                             },
+                            }
                         }
                     }
 

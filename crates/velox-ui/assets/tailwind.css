@@ -1404,28 +1404,94 @@ html, body {
 .jt-punct { color: #9CA3AF; }
 
 /* Sprint 4: Supabase / phpMyAdmin Local Database Studio & Auto-ERD */
+.velox-shell:has(.velox-main-locked) {
+  height: 100vh;
+  max-height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.velox-container:has(.velox-main-locked) {
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 16px;
+  overflow: hidden;
+}
+
+.velox-main-locked {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .db-grid-12 {
-  margin-top: 16px;
+  margin-top: 14px;
+  flex: 1 1 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+  overflow: hidden;
 }
 
 .db-sidebar-col {
   grid-column: span 3 / span 3;
   min-width: 0;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  overflow: hidden;
 }
 
 .db-main-col {
   grid-column: span 9 / span 9;
   min-width: 0;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.db-workspace-card {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.db-workspace-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  margin-top: 8px;
+  padding-right: 4px;
+}
+
+.db-workspace-scroll .table-wrap {
+  overflow: visible;
+}
+
+.db-workspace-scroll .velox-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: #FFFFFF;
+}
+
+.velox-shell[data-theme="dark"] .db-workspace-scroll .velox-table thead th {
+  background-color: #191B1F;
 }
 
 @media (max-width: 1020px) {
@@ -1438,7 +1504,8 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 220px;
+  flex: 1 1 0;
+  min-height: 72px;
   overflow-y: auto;
   padding-right: 4px;
 }
