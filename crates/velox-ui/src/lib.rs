@@ -5,7 +5,7 @@ pub mod views;
 use dioxus::prelude::*;
 use velox_engine::{
     config::ThemeMode,
-    desktop_actions::{ConfigTarget, DirectoryTarget},
+    desktop_actions::{allow_foreground_handoff, ConfigTarget, DirectoryTarget},
     ipc::{EngineSnapshot, IpcClient, IpcRequest, IpcResponse},
     runtimes::RuntimeKind,
     supervisor::ServiceState,
@@ -211,6 +211,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_open_web = client.clone();
     let trigger_open_web = move |_| {
+        allow_foreground_handoff();
         let c = client_open_web.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenWebBrowser).await {
@@ -221,6 +222,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_open_local_url = client.clone();
     let trigger_open_local_url = move |url: String| {
+        allow_foreground_handoff();
         let c = client_open_local_url.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenLocalUrl(url)).await {
@@ -231,6 +233,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_open_www = client.clone();
     let trigger_open_www = move || {
+        allow_foreground_handoff();
         let c = client_open_www.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenWwwFolder).await {
@@ -241,6 +244,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_open_dir = client.clone();
     let trigger_open_dir = move |target: DirectoryTarget| {
+        allow_foreground_handoff();
         let c = client_open_dir.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenDirectory(target)).await {
@@ -251,6 +255,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_open_term = client.clone();
     let trigger_open_term = move |_| {
+        allow_foreground_handoff();
         let c = client_open_term.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenTerminal).await {
@@ -269,6 +274,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
             ));
             return;
         }
+        allow_foreground_handoff();
         let c = client_open_mysql_cli.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenMySqlTerminal).await {
@@ -279,6 +285,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let client_open_cfg = client.clone();
     let trigger_open_cfg = move |target: ConfigTarget| {
+        allow_foreground_handoff();
         let c = client_open_cfg.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenConfigFile(target)).await {

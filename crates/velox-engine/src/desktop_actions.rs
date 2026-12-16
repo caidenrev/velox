@@ -5,6 +5,16 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
+/// Grants Windows foreground-activation permission from the currently focused UI window
+/// so external apps spawned by the background daemon (Terminal, Explorer, Notepad, Browser)
+/// pop cleanly to the front instead of opening behind Velox.
+pub fn allow_foreground_handoff() {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
 
 use crate::config::VeloxPaths;
 use crate::error::EngineError;
@@ -175,7 +185,7 @@ pub fn open_velox_terminal(paths: &VeloxPaths, www_dir: &Path) -> Result<(), Eng
     let init_script = write_terminal_init_script(paths)?;
 
     let wt_attempt = Command::new("wt.exe")
-        .arg("-d")
+        .args(["-w", "new", "-d"])
         .arg(www_dir)
         .arg("cmd.exe")
         .arg("/K")
@@ -206,7 +216,7 @@ pub fn open_mysql_terminal(
     let cli_script = write_mysql_cli_script(paths, mariadb_port)?;
 
     let wt_attempt = Command::new("wt.exe")
-        .arg("-d")
+        .args(["-w", "new", "-d"])
         .arg(www_dir)
         .arg("cmd.exe")
         .arg("/K")
