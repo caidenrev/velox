@@ -206,14 +206,22 @@ pub fn TopHeader(
                 onclick: move |_| on_select_tab.call(ActiveTab::Dashboard),
                 span { class: "brand-box",
                     svg {
-                        class: "icon-19",
-                        view_box: "0 0 24 24",
-                        fill: "none",
-                        stroke: "currentColor",
-                        stroke_width: "2.4",
-                        stroke_linecap: "round",
-                        stroke_linejoin: "round",
-                        path { d: "M13 2L4 14h7l-1 8 9-12h-7l1-8z" }
+                        width: "32",
+                        height: "32",
+                        view_box: "0 0 256 256",
+                        path { fill: "#4B515E", d: "M84.0 166.0 L128.0 154.0 L172.0 166.0 L128.0 178.0 Z" }
+                        path { fill: "#141518", d: "M84.0 166.0 L128.0 178.0 L128.0 220.0 L128.0 208.0 Z" }
+                        path { fill: "#2B2F38", d: "M128.0 178.0 L172.0 166.0 L128.0 208.0 L128.0 220.0 Z" }
+                        path { fill: "#8B919E", d: "M56.0 114.0 L128.0 99.0 L200.0 114.0 L128.0 129.0 Z" }
+                        path { fill: "#141518", d: "M56.0 114.0 L128.0 129.0 L128.0 167.0 L78.0 152.0 Z" }
+                        path { fill: "#2B2F38", d: "M128.0 129.0 L200.0 114.0 L178.0 152.0 L128.0 167.0 Z" }
+                        path { fill: "#E5E7EB", d: "M30.0 58.0 L128.0 40.0 L226.0 58.0 L128.0 76.0 Z" }
+                        path { fill: "#181A1F", d: "M30.0 58.0 L128.0 76.0 L128.0 116.0 L50.0 98.0 Z" }
+                        path { fill: "#343942", d: "M128.0 76.0 L226.0 58.0 L206.0 98.0 L128.0 116.0 Z" }
+                        path { fill: "#090A0C", d: "M145.0 84.2 L102.6 147.8 L132.3 147.8 L119.6 198.6 L166.2 132.9 L136.5 132.9 Z" }
+                        path { fill: "#FFFFFF", d: "M138.6 76.8 L96.2 140.4 L125.9 140.4 L113.2 191.2 L159.8 125.5 L130.1 125.5 Z" }
+                        path { fill: "#D4D7DD", d: "M138.6 76.8 L130.1 125.5 L159.8 125.5 L113.2 191.2 L125.9 140.4 Z" }
+                        path { fill: "#FFFFFF", d: "M138.6 76.8 L96.2 140.4 L125.9 140.4 L130.1 125.5 Z" }
                     }
                 }
                 span { class: "brand-name", "Velox" }

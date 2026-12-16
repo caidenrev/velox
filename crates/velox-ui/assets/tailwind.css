@@ -161,16 +161,14 @@ html, body {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background-color: #141517;
-  color: #FFFFFF;
+  background-color: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .velox-shell[data-theme="dark"] .brand-box {
-  background-color: #FFFFFF;
-  color: #141517;
+  background-color: transparent;
 }
 
 .brand-name {

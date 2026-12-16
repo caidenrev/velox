@@ -292,27 +292,7 @@ fn pump_win32_messages() {
 }
 
 fn build_brand_tray_icon() -> Result<Icon, EngineError> {
-    let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let in_box = (2..30).contains(&x) && (2..30).contains(&y);
-            if !in_box {
-                continue;
-            }
-            // Monochrome Bento obsidian square (#141517) with crisp white 'V' mark
-            let dx_left = (x as i32) - (8 + ((y as i32 - 8) * 7) / 16);
-            let dx_right = (x as i32) - (23 - ((y as i32 - 8) * 7) / 16);
-            let is_v_stroke =
-                (8..=24).contains(&y) && (dx_left.abs() <= 1 || dx_right.abs() <= 1);
-            if is_v_stroke {
-                rgba[idx..idx + 4].copy_from_slice(&[255, 255, 255, 255]);
-            } else {
-                rgba[idx..idx + 4].copy_from_slice(&[20, 21, 23, 255]);
-            }
-        }
-    }
-    Icon::from_rgba(rgba, size as u32, size as u32)
+    const TRAY_RGBA: &[u8] = include_bytes!("../../../assets/brand/velox-tray-32.rgba");
+    Icon::from_rgba(TRAY_RGBA.to_vec(), 32, 32)
         .map_err(|e| EngineError::Runtime(format!("invalid tray icon RGBA buffer: {e}")))
 }
