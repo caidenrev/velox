@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
 /// Grants Windows foreground-activation permission from the currently focused UI window
@@ -160,6 +160,11 @@ pub fn open_web_browser(http_port: u16) -> Result<(), EngineError> {
 }
 
 pub fn open_local_url(url: &str) -> Result<(), EngineError> {
+    if url.chars().any(|c| c.is_whitespace() || (c as u32) < 0x20) {
+        return Err(EngineError::Runtime(
+            "URL mengandung karakter tidak valid.".into(),
+        ));
+    }
     let is_localhost = url.starts_with("http://localhost") || url.starts_with("https://localhost");
     let is_local_test = (url.starts_with("http://") || url.starts_with("https://"))
         && url
@@ -167,7 +172,7 @@ pub fn open_local_url(url: &str) -> Result<(), EngineError> {
             .nth(1)
             .and_then(|rest| rest.split('/').next())
             .and_then(|host| host.split(':').next())
-            .is_some_and(|h| h.ends_with(".test"));
+            .is_some_and(|h| h.ends_with(".test") && h.len() > 5);
 
     if !is_localhost && !is_local_test {
         return Err(EngineError::Runtime(
@@ -175,10 +180,35 @@ pub fn open_local_url(url: &str) -> Result<(), EngineError> {
                 .into(),
         ));
     }
-    Command::new("cmd.exe")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["/C", "start", "", url])
-        .spawn()?;
+
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb: Vec<u16> = std::ffi::OsStr::new("open")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let target: Vec<u16> = std::ffi::OsStr::new(url)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let rc = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (rc as isize) <= 32 {
+        return Err(EngineError::Runtime(format!(
+            "Gagal membuka browser untuk {url}"
+        )));
+    }
     Ok(())
 }
 

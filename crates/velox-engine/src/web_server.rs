@@ -127,6 +127,7 @@ impl LocalWebServer {
                                                 req,
                                                 req_ctx.clone(),
                                                 https_port,
+                                                true,
                                                 peer_addr,
                                             )
                                         });
@@ -241,6 +242,7 @@ impl LocalWebServer {
                                     req,
                                     req_ctx.clone(),
                                     server_port,
+                                    false,
                                     peer_addr,
                                 )
                             });
@@ -300,6 +302,7 @@ async fn handle_http_request(
     req: Request<Incoming>,
     ctx: ProxyRouterContext,
     server_port: u16,
+    is_https: bool,
     peer_addr: SocketAddr,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = req.method().as_str().to_string();
@@ -323,12 +326,22 @@ async fn handle_http_request(
                 is_laravel,
                 &ctx,
                 server_port,
+                is_https,
                 peer_addr,
             )
             .await
         }
     } else {
-        handle_php_or_static_request(req, &ctx.www_dir, false, &ctx, server_port, peer_addr).await
+        handle_php_or_static_request(
+            req,
+            &ctx.www_dir,
+            false,
+            &ctx,
+            server_port,
+            is_https,
+            peer_addr,
+        )
+        .await
     };
 
     let status_u16 = resp.status().as_u16();
@@ -355,6 +368,9 @@ async fn handle_js_project_request(
 
     if req.uri().path() == "/__velox_wake_status" {
         let ready = is_port_ready(port).await;
+        if ready {
+            ctx.sleep_wake.mark_ready_if_waking(proj, &ctx.supervisor);
+        }
         let body = format!("{{\"ready\":{ready}}}");
         return Response::builder()
             .status(StatusCode::OK)
@@ -365,6 +381,7 @@ async fn handle_js_project_request(
     }
 
     if is_port_ready(port).await {
+        ctx.sleep_wake.mark_ready_if_waking(proj, &ctx.supervisor);
         ctx.sleep_wake.touch_activity(&proj.id);
         let backend_addr = SocketAddr::from(([127, 0, 0, 1], port));
         match proxy_http_or_ws(req, backend_addr).await {
@@ -407,6 +424,7 @@ async fn handle_php_or_static_request(
     front_controller_fallback: bool,
     ctx: &ProxyRouterContext,
     server_port: u16,
+    is_https: bool,
     peer_addr: SocketAddr,
 ) -> Response<Full<Bytes>> {
     let method = req.method().as_str().to_string();
@@ -516,6 +534,7 @@ async fn handle_php_or_static_request(
                 query_string,
                 document_root: docroot.to_path_buf(),
                 server_port,
+                is_https,
                 remote_addr: Some(peer_addr),
                 content_type,
                 headers,

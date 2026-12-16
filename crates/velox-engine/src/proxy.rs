@@ -19,9 +19,11 @@ use tokio::sync::Mutex;
 use crate::error::EngineError;
 use crate::log_hub::{LogEntry, LogHub, ServiceId};
 use crate::projects::{ProjectRecord, ProjectRunState};
-use crate::supervisor::JobSupervisor;
+use crate::supervisor::{JobSupervisor, ServiceState};
 
 const MAX_PROXY_BODY_BYTES: usize = 64 * 1024 * 1024;
+const PROXY_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const PROXY_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 type TestSpawner = Arc<dyn Fn(&ProjectRecord) -> Result<u32, EngineError> + Send + Sync>;
 
@@ -63,15 +65,82 @@ impl SleepWakeController {
     }
 
     pub fn project_state(&self, project: &ProjectRecord) -> ProjectRunState {
-        if let Ok(guard) = self.states.read() {
-            if let Some(st) = guard.get(&project.id) {
-                return st.clone();
+        self.project_state_with_supervisor(project, None)
+    }
+
+    /// Returns the authoritative run state of a project, reconciling with `JobSupervisor`
+    /// so crashed/exited dev servers never remain stuck in `Running` or `Waking`.
+    pub fn project_state_with_supervisor(
+        &self,
+        project: &ProjectRecord,
+        supervisor: Option<&JobSupervisor>,
+    ) -> ProjectRunState {
+        let stored = self
+            .states
+            .read()
+            .ok()
+            .and_then(|g| g.get(&project.id).cloned());
+
+        if let Some(sup) = supervisor {
+            let svc_id = ServiceId::Project(project.id.clone());
+            match sup.state(&svc_id) {
+                ServiceState::Failed(err) => {
+                    let failed = ProjectRunState::Failed(err);
+                    self.set_state(&project.id, failed.clone());
+                    return failed;
+                }
+                ServiceState::Stopped => {
+                    if matches!(
+                        stored,
+                        Some(ProjectRunState::Running { .. } | ProjectRunState::Waking)
+                    ) {
+                        let next = if project.stack.is_js_runtime() && project.auto_sleep {
+                            ProjectRunState::Sleeping
+                        } else {
+                            ProjectRunState::Stopped
+                        };
+                        self.set_state(&project.id, next.clone());
+                        return next;
+                    }
+                }
+                ServiceState::Running { pid } => {
+                    if let Some(ProjectRunState::Running { internal_port, .. }) = stored {
+                        return ProjectRunState::Running { pid, internal_port };
+                    }
+                }
+                _ => {}
             }
+        }
+
+        if let Some(st) = stored {
+            return st;
         }
         if project.stack.is_js_runtime() && project.auto_sleep {
             ProjectRunState::Sleeping
         } else {
             ProjectRunState::Stopped
+        }
+    }
+
+    pub fn mark_ready_if_waking(&self, project: &ProjectRecord, supervisor: &JobSupervisor) {
+        let Some(port) = project.internal_port else {
+            return;
+        };
+        if matches!(
+            self.project_state_with_supervisor(project, Some(supervisor)),
+            ProjectRunState::Waking
+        ) {
+            let pid = match supervisor.state(&ServiceId::Project(project.id.clone())) {
+                ServiceState::Running { pid } => pid,
+                _ => 0,
+            };
+            self.set_state(
+                &project.id,
+                ProjectRunState::Running {
+                    pid,
+                    internal_port: port,
+                },
+            );
         }
     }
 
@@ -118,7 +187,7 @@ impl SleepWakeController {
         let lock = self.wake_lock_for(&project.id);
         let _guard = lock.lock().await;
 
-        let current = self.project_state(project);
+        let current = self.project_state_with_supervisor(project, supervisor);
         if matches!(
             current,
             ProjectRunState::Waking | ProjectRunState::Running { .. }
@@ -171,16 +240,8 @@ impl SleepWakeController {
             .await
         {
             Ok(pid) => {
-                // Keep Waking until TCP probe succeeds, or mark Running once port answers
+                // Keep Waking until TCP probe succeeds; transition immediately only if already listening.
                 if is_port_ready(port).await {
-                    self.set_state(
-                        &project.id,
-                        ProjectRunState::Running {
-                            pid,
-                            internal_port: port,
-                        },
-                    );
-                } else {
                     self.set_state(
                         &project.id,
                         ProjectRunState::Running {
@@ -267,7 +328,7 @@ impl SleepWakeController {
         supervisor: Option<&JobSupervisor>,
         log_hub: Option<&Arc<LogHub>>,
     ) -> Result<Response<Full<Bytes>>, EngineError> {
-        let _ = self.wake_project(project, supervisor, log_hub).await;
+        self.wake_project(project, supervisor, log_hub).await?;
 
         let wants_html = accept_header
             .map(|h| h.to_ascii_lowercase().contains("text/html"))
@@ -395,7 +456,9 @@ pub async fn proxy_http_or_ws(
         }
     };
 
-    let stream = TcpStream::connect(backend_addr).await?;
+    let stream = tokio::time::timeout(PROXY_CONNECT_TIMEOUT, TcpStream::connect(backend_addr))
+        .await
+        .map_err(|_| EngineError::Runtime("Koneksi ke backend JS timeout".into()))??;
     let io = TokioIo::new(stream);
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
@@ -421,19 +484,21 @@ pub async fn proxy_http_or_ws(
         .body(Full::new(body_bytes))
         .map_err(|e| EngineError::Runtime(format!("Proxy request build error: {e}")))?;
 
-    let upstream_res = sender
-        .send_request(built)
+    let upstream_res = tokio::time::timeout(PROXY_REQUEST_TIMEOUT, sender.send_request(built))
         .await
+        .map_err(|_| EngineError::Runtime("Backend JS melebihi batas waktu respons (120s)".into()))?
         .map_err(|e| EngineError::Runtime(format!("Upstream proxy error: {e}")))?;
 
     let status = upstream_res.status();
     let resp_headers = upstream_res.headers().clone();
-    let resp_body = upstream_res
-        .into_body()
-        .collect()
-        .await
-        .map_err(|e| EngineError::Runtime(format!("Upstream body read error: {e}")))?
-        .to_bytes();
+    let resp_body = tokio::time::timeout(
+        PROXY_REQUEST_TIMEOUT,
+        Limited::new(upstream_res.into_body(), MAX_PROXY_BODY_BYTES).collect(),
+    )
+    .await
+    .map_err(|_| EngineError::Runtime("Timeout membaca respons backend JS".into()))?
+    .map_err(|e| EngineError::Runtime(format!("Upstream body read error: {e}")))?
+    .to_bytes();
 
     let mut builder = Response::builder().status(status);
     for (k, v) in resp_headers.iter() {
@@ -448,7 +513,9 @@ async fn proxy_websocket_upgrade(
     mut req: Request<Incoming>,
     backend_addr: SocketAddr,
 ) -> Result<Response<Full<Bytes>>, EngineError> {
-    let mut upstream = TcpStream::connect(backend_addr).await?;
+    let mut upstream = tokio::time::timeout(PROXY_CONNECT_TIMEOUT, TcpStream::connect(backend_addr))
+        .await
+        .map_err(|_| EngineError::Runtime("WebSocket connect timeout".into()))??;
 
     let path_and_query = req
         .uri()
@@ -466,24 +533,30 @@ async fn proxy_websocket_upgrade(
     upstream.write_all(raw_req.as_bytes()).await?;
     upstream.flush().await?;
 
-    // Read upstream 101 Switching Protocols response header block
+    // Read upstream 101 Switching Protocols response header block with timeout
     let mut resp_buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 512];
-    let header_end = loop {
-        let n = upstream.read(&mut chunk).await?;
-        if n == 0 {
-            return Err(EngineError::Runtime(
-                "Upstream menutup koneksi sebelum WebSocket upgrade selesai".into(),
-            ));
+    let header_end = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let n = upstream.read(&mut chunk).await?;
+            if n == 0 {
+                return Err(EngineError::Runtime(
+                    "Upstream menutup koneksi sebelum WebSocket upgrade selesai".into(),
+                ));
+            }
+            resp_buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = resp_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Ok(pos + 4);
+            }
+            if resp_buf.len() > 16_384 {
+                return Err(EngineError::Runtime(
+                    "Header upgrade WebSocket terlalu besar".into(),
+                ));
+            }
         }
-        resp_buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = resp_buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
-        }
-        if resp_buf.len() > 16_384 {
-            return Err(EngineError::Runtime("Header upgrade WebSocket terlalu besar".into()));
-        }
-    };
+    })
+    .await
+    .map_err(|_| EngineError::Runtime("WebSocket handshake timeout".into()))??;
 
     let header_text = String::from_utf8_lossy(&resp_buf[..header_end]);
     let trailing_bytes = resp_buf[header_end..].to_vec();
@@ -628,5 +701,53 @@ mod tests {
         let mut echo = [0u8; 8];
         client.read_exact(&mut echo).await.unwrap();
         assert_eq!(&echo, b"hmr-ping");
+    }
+
+    #[tokio::test]
+    async fn reaps_idle_js_projects_back_to_sleeping_while_preserving_active_ones() {
+        let hub = Arc::new(LogHub::new(16));
+        let sup = JobSupervisor::new(hub.clone()).unwrap();
+        let ctrl = SleepWakeController::new();
+
+        let idle_proj = ProjectRecord::sample_nextjs("idle.test", 4150);
+        let active_proj = ProjectRecord::sample_nextjs("active.test", 4151);
+
+        ctrl.set_state(
+            &idle_proj.id,
+            ProjectRunState::Running {
+                pid: 1111,
+                internal_port: 4150,
+            },
+        );
+        ctrl.set_state(
+            &active_proj.id,
+            ProjectRunState::Running {
+                pid: 2222,
+                internal_port: 4151,
+            },
+        );
+
+        // Simulate idle_proj last active 20 minutes ago, active_proj just now
+        if let Ok(mut guard) = ctrl.last_activity.write() {
+            guard.insert(
+                idle_proj.id.clone(),
+                Instant::now() - Duration::from_secs(20 * 60),
+            );
+            guard.insert(active_proj.id.clone(), Instant::now());
+        }
+
+        ctrl.reap_idle_projects(
+            &[idle_proj.clone(), active_proj.clone()],
+            &sup,
+            &hub,
+            Duration::from_secs(15 * 60),
+        )
+        .await;
+
+        assert_eq!(ctrl.project_state(&idle_proj), ProjectRunState::Sleeping);
+        assert!(matches!(
+            ctrl.project_state(&active_proj),
+            ProjectRunState::Running { .. }
+        ));
     }
 }

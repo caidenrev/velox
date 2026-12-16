@@ -918,5 +918,11 @@ mod tests {
         assert!(html.contains("Trust HTTPS &amp; Sync hosts"));
         assert!(html.contains(":4100"));
         assert!(html.contains("FastCGI"));
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "ProjectsView must not contain emoji/symbol `{forbidden}`"
+            );
+        }
     }
 }

@@ -47,7 +47,13 @@ fn main() {
     };
 
     if is_elevated_setup {
-        if let Err(e) = elevated::run_elevated_net_setup(&paths) {
+        let config_dir = arg_value(&args, "--config-dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.config_dir.clone());
+        let certs_dir = arg_value(&args, "--certs-dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.certs_dir.clone());
+        if let Err(e) = elevated::run_elevated_net_setup(&config_dir, &certs_dir) {
             eprintln!("Velox elevated net setup failed: {e}");
             std::process::exit(1);
         }
@@ -66,6 +72,12 @@ fn main() {
         eprintln!("Velox daemon error: {e}");
         std::process::exit(1);
     }
+}
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].clone())
 }
 
 fn resolve_host_paths() -> Result<VeloxPaths, EngineError> {

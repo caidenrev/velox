@@ -19,6 +19,8 @@ const FCGI_STDERR: u8 = 7;
 const FCGI_RESPONDER: u16 = 1;
 
 const FCGI_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(130);
+const MAX_FCGI_STDOUT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_FCGI_STDERR_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WwwTarget {
@@ -127,6 +129,19 @@ pub fn resolve_docroot_target(
             }
         }
 
+        if front_controller_fallback {
+            let root_idx = canon_root.join("index.php");
+            if let Ok(canon_root_idx) = std::fs::canonicalize(&root_idx) {
+                if canon_root_idx.starts_with(&canon_root) && canon_root_idx.is_file() {
+                    return WwwTarget::PhpScript {
+                        script_filename: strip_verbatim_prefix(&canon_root_idx),
+                        script_name: "/index.php".to_string(),
+                    };
+                }
+            }
+            return WwwTarget::Forbidden;
+        }
+
         return WwwTarget::DirectoryListing(strip_verbatim_prefix(&canon_path), clean_uri);
     }
 
@@ -150,6 +165,10 @@ pub fn resolve_docroot_target(
 
 fn is_safe_win32_segment(seg: &str) -> bool {
     if seg.is_empty() || seg == "." || seg == ".." {
+        return false;
+    }
+    // Block sensitive dotfiles (.env, .git, .htaccess) while allowing .well-known
+    if seg.starts_with('.') && !seg.eq_ignore_ascii_case(".well-known") {
         return false;
     }
     if seg.ends_with('.') || seg.ends_with(' ') {
@@ -245,6 +264,7 @@ pub struct FastCgiRequest {
     pub query_string: String,
     pub document_root: PathBuf,
     pub server_port: u16,
+    pub is_https: bool,
     pub remote_addr: Option<SocketAddr>,
     pub content_type: Option<String>,
     pub headers: Vec<(String, String)>,
@@ -305,6 +325,14 @@ impl FastCgiClient {
             encode_nv_pair(&mut params_buf, "SERVER_NAME", &server_name);
             encode_nv_pair(&mut params_buf, "SERVER_ADDR", "127.0.0.1");
             encode_nv_pair(&mut params_buf, "SERVER_PORT", &server_port);
+            encode_nv_pair(
+                &mut params_buf,
+                "REQUEST_SCHEME",
+                if req.is_https { "https" } else { "http" },
+            );
+            if req.is_https {
+                encode_nv_pair(&mut params_buf, "HTTPS", "on");
+            }
             encode_nv_pair(&mut params_buf, "REMOTE_ADDR", &remote_ip);
             encode_nv_pair(&mut params_buf, "REMOTE_PORT", &remote_port);
             encode_nv_pair(&mut params_buf, "REDIRECT_STATUS", "200");
@@ -376,8 +404,20 @@ impl FastCgiClient {
                 }
 
                 match rec_type {
-                    FCGI_STDOUT => stdout_raw.extend_from_slice(&content),
-                    FCGI_STDERR => stderr_raw.extend_from_slice(&content),
+                    FCGI_STDOUT => {
+                        if stdout_raw.len().saturating_add(content.len()) > MAX_FCGI_STDOUT_BYTES {
+                            return Err(EngineError::Runtime(
+                                "Output PHP melebihi batas 64 MB.".into(),
+                            ));
+                        }
+                        stdout_raw.extend_from_slice(&content);
+                    }
+                    FCGI_STDERR => {
+                        if stderr_raw.len() < MAX_FCGI_STDERR_BYTES {
+                            let avail = MAX_FCGI_STDERR_BYTES - stderr_raw.len();
+                            stderr_raw.extend_from_slice(&content[..content.len().min(avail)]);
+                        }
+                    }
                     FCGI_END_REQUEST => break,
                     _ => {}
                 }
@@ -532,6 +572,16 @@ mod tests {
             resolve_docroot_target(dir.path(), "/api/mahasiswa/12", true),
             WwwTarget::PhpScript { ref script_name, .. } if script_name == "/index.php"
         ));
+        // Sensitive dotfiles (.env, .git) must be blocked
+        std::fs::write(dir.path().join(".env"), "APP_KEY=secret").unwrap();
+        assert_eq!(
+            resolve_docroot_target(dir.path(), "/.env", false),
+            WwwTarget::Forbidden
+        );
+        assert_eq!(
+            resolve_docroot_target(dir.path(), "/.git/config", true),
+            WwwTarget::Forbidden
+        );
         // Traversal MUST still be blocked even with front_controller_fallback=true
         assert_eq!(
             resolve_docroot_target(dir.path(), "/../../Windows/win.ini", true),
@@ -577,7 +627,8 @@ mod tests {
             request_uri: "/index.php".into(),
             query_string: String::new(),
             document_root: PathBuf::from("D:/www"),
-            server_port: 8080,
+            server_port: 443,
+            is_https: true,
             remote_addr: Some("127.0.0.1:51234".parse().unwrap()),
             content_type: None,
             headers: vec![
@@ -595,7 +646,9 @@ mod tests {
         let sent_lossy = String::from_utf8_lossy(&sent);
         assert!(sent_lossy.contains("REMOTE_ADDR127.0.0.1"));
         assert!(sent_lossy.contains("SERVER_NAMElocalhost"));
-        assert!(sent_lossy.contains("SERVER_PORT8080"));
+        assert!(sent_lossy.contains("SERVER_PORT443"));
+        assert!(sent_lossy.contains("HTTPSon"));
+        assert!(sent_lossy.contains("REQUEST_SCHEMEhttps"));
         assert!(sent_lossy.contains("PHP_SELF/index.php"));
         assert!(!sent_lossy.contains("HTTP_PROXY"));
     }

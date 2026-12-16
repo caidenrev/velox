@@ -14,6 +14,7 @@ use crate::error::EngineError;
 
 const BEGIN_VELOX_MARKER: &str = "# BEGIN VELOX";
 const END_VELOX_MARKER: &str = "# END VELOX";
+const MAX_CERT_CACHE_ENTRIES: usize = 128;
 
 pub struct HostsFileEditor;
 
@@ -44,7 +45,6 @@ impl HostsFileEditor {
             }
         }
 
-        // Trim trailing blank lines before appending fenced Velox block
         while kept_lines.last().is_some_and(|l| l.trim().is_empty()) {
             kept_lines.pop();
         }
@@ -56,8 +56,7 @@ impl HostsFileEditor {
 
         let mut clean_domains: Vec<String> = domains
             .iter()
-            .map(|d| d.trim().to_ascii_lowercase())
-            .filter(|d| !d.is_empty())
+            .filter_map(|d| validate_local_domain(d))
             .collect();
         clean_domains.sort();
         clean_domains.dedup();
@@ -75,16 +74,48 @@ impl HostsFileEditor {
         out
     }
 
+    /// Parses active (non-comment) `hosts` entries and returns true if every domain
+    /// is explicitly mapped to `127.0.0.1` as an exact hostname token.
+    pub fn contains_all_domains(hosts_text: &str, domains: &[String]) -> bool {
+        if domains.is_empty() {
+            return true;
+        }
+        let mut mapped = std::collections::HashSet::new();
+        for raw_line in hosts_text.lines() {
+            let line = raw_line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            let Some(ip) = parts.next() else {
+                continue;
+            };
+            if ip == "127.0.0.1" {
+                for host in parts {
+                    mapped.insert(host.to_ascii_lowercase());
+                }
+            }
+        }
+        domains
+            .iter()
+            .all(|d| mapped.contains(&d.trim().to_ascii_lowercase()))
+    }
+
     pub fn windows_hosts_path() -> PathBuf {
         PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts")
     }
 
-    pub fn launch_elevated_net_setup() -> Result<(), EngineError> {
+    pub fn launch_elevated_net_setup(config_dir: &Path, certs_dir: &Path) -> Result<(), EngineError> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
         let exe_path = std::env::current_exe()?;
+        let args_str = format!(
+            "--elevated-net-setup --config-dir \"{}\" --certs-dir \"{}\"",
+            config_dir.display(),
+            certs_dir.display()
+        );
         let verb: Vec<u16> = std::ffi::OsStr::new("runas")
             .encode_wide()
             .chain(std::iter::once(0))
@@ -94,7 +125,7 @@ impl HostsFileEditor {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let params: Vec<u16> = std::ffi::OsStr::new("--elevated-net-setup")
+        let params: Vec<u16> = std::ffi::OsStr::new(&args_str)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
@@ -175,8 +206,14 @@ impl CertManager {
         Self::root_ca_cert_path(&self.certs_dir)
     }
 
+    /// Mints or loads a cached leaf certificate strictly for `localhost` or valid `*.test` domains.
     pub fn resolve_or_mint_domain(&self, raw_domain: &str) -> Result<Arc<CertifiedKey>, EngineError> {
-        let domain = sanitize_sni_domain(raw_domain);
+        let domain = validate_local_domain(raw_domain).ok_or_else(|| {
+            EngineError::Runtime(format!(
+                "Domain TLS ditolak (hanya localhost atau *.test yang diizinkan): {raw_domain}"
+            ))
+        })?;
+
         if let Ok(guard) = self.cache.read() {
             if let Some(existing) = guard.get(&domain) {
                 return Ok(existing.clone());
@@ -198,6 +235,10 @@ impl CertManager {
             leaf_params
                 .distinguished_name
                 .push(DnType::CommonName, domain.clone());
+            let now = rcgen::date_time_ymd(2025, 1, 1);
+            let exp = rcgen::date_time_ymd(2027, 12, 31);
+            leaf_params.not_before = now;
+            leaf_params.not_after = exp;
 
             let leaf_key = KeyPair::generate()
                 .map_err(|e| EngineError::Runtime(format!("Gagal membuat kunci situs: {e}")))?;
@@ -215,6 +256,9 @@ impl CertManager {
         let certified = build_certified_key(&leaf_cert_pem, &self.ca_cert_pem, &leaf_key_pem)?;
         let arc_key = Arc::new(certified);
         if let Ok(mut guard) = self.cache.write() {
+            if guard.len() >= MAX_CERT_CACHE_ENTRIES {
+                guard.clear();
+            }
             guard.insert(domain, arc_key.clone());
         }
         Ok(arc_key)
@@ -241,9 +285,18 @@ impl CertManager {
     }
 }
 
+impl ResolvesServerCert for CertManager {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let host = client_hello.server_name().unwrap_or("localhost");
+        self.resolve_or_mint_domain(host).ok()
+    }
+}
+
 fn build_velox_ca_params() -> CertificateParams {
     let mut params = CertificateParams::default();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.not_before = rcgen::date_time_ymd(2025, 1, 1);
+    params.not_after = rcgen::date_time_ymd(2035, 12, 31);
     params
         .distinguished_name
         .push(DnType::CommonName, "Velox Local Development Root CA");
@@ -253,25 +306,60 @@ fn build_velox_ca_params() -> CertificateParams {
     params
 }
 
-impl ResolvesServerCert for CertManager {
-    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let host = client_hello.server_name().unwrap_or("localhost");
-        self.resolve_or_mint_domain(host).ok()
+/// Validates that a hostname is strictly `localhost` or a well-formed `*.test` local domain
+/// (no public domains, no traversal/whitespace, no Windows reserved device names).
+pub fn validate_local_domain(raw: &str) -> Option<String> {
+    let domain = raw.trim().to_ascii_lowercase();
+    if domain.is_empty() || domain.len() > 253 {
+        return None;
     }
-}
-
-fn sanitize_sni_domain(raw: &str) -> String {
-    let clean: String = raw
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
-        .collect();
-    if clean.is_empty() {
-        "localhost".to_string()
-    } else {
-        clean
+    if domain == "localhost" {
+        return Some(domain);
     }
+    if !domain.ends_with(".test") || domain == ".test" {
+        return None;
+    }
+    for label in domain.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return None;
+        }
+    }
+    let first_label = domain.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if matches!(
+        first_label.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return None;
+    }
+    Some(domain)
 }
 
 fn build_certified_key(
@@ -304,22 +392,39 @@ mod tests {
         let original = "127.0.0.1 localhost\r\n127.0.0.1 host.docker.internal\r\n# BEGIN VELOX\r\n127.0.0.1 old.test\r\n# END VELOX\r\n";
         let updated = HostsFileEditor::apply_velox_block(
             original,
-            &["kampus.test".into(), "fe.test".into()],
+            &[
+                "kampus.test".into(),
+                "fe.test".into(),
+                "evil.com\n127.0.0.1 injected".into(),
+            ],
         );
         assert!(updated.contains("127.0.0.1 host.docker.internal\r\n"));
         assert!(!updated.contains("old.test"));
+        assert!(!updated.contains("evil.com"));
         assert!(updated.contains("127.0.0.1 fe.test\r\n127.0.0.1 kampus.test\r\n"));
+
+        assert!(HostsFileEditor::contains_all_domains(
+            &updated,
+            &["kampus.test".into(), "fe.test".into()]
+        ));
+        assert!(!HostsFileEditor::contains_all_domains(
+            "# 127.0.0.1 kampus.test\r\n127.0.0.1 kampus.test.old\r\n",
+            &["kampus.test".into()]
+        ));
     }
 
     #[test]
-    fn initializes_root_ca_and_mints_dynamic_test_domain_cert() {
+    fn initializes_root_ca_mints_test_domain_cert_and_rejects_public_domains() {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CertManager::load_or_init(tmp.path()).unwrap();
         assert!(tmp.path().join("velox-root-ca.pem").is_file());
 
         let certified = mgr.resolve_or_mint_domain("kampus.test").unwrap();
-        assert_eq!(certified.cert.len(), 2); // leaf + root CA chain
+        assert_eq!(certified.cert.len(), 2);
         assert!(tmp.path().join("sites").join("kampus.test.crt").is_file());
+
+        assert!(mgr.resolve_or_mint_domain("google.com").is_err());
+        assert!(mgr.resolve_or_mint_domain("con.test").is_err());
 
         let _tls_cfg = mgr.rustls_server_config().unwrap();
     }

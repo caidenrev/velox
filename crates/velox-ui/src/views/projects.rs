@@ -42,6 +42,7 @@ pub fn ProjectsView(
     let mut db_input = use_signal(String::new);
     let mut sync_env_checked = use_signal(|| true);
 
+    let all_count = projects.len();
     let filtered: Vec<(ProjectRecord, ProjectRunState)> = projects
         .into_iter()
         .filter(|(p, _)| match *filter.read() {
@@ -63,8 +64,6 @@ pub fn ProjectsView(
         }
     }
 
-    let total_count = awake_col.len() + sleeping_col.len() + stopped_col.len();
-
     rsx! {
         main { class: "velox-main",
             div { class: "page-title-row",
@@ -83,8 +82,8 @@ pub fn ProjectsView(
                             IconGlobe { size: 14 }
                             span { "Trust HTTPS & Sync hosts" }
                         }
-                    } else if total_count > 0 {
-                        span { class: "badge-green", "HTTPS & hosts Synced" }
+                    } else if all_count > 0 {
+                        span { class: "badge-green", "hosts Synced" }
                     }
                     button {
                         r#type: "button",
@@ -108,7 +107,7 @@ pub fn ProjectsView(
                         r#type: "button",
                         class: if *filter.read() == StackFilter::All { "seg-btn seg-btn-active" } else { "seg-btn" },
                         onclick: move |_| filter.set(StackFilter::All),
-                        "All ({total_count})"
+                        "All ({all_count})"
                     }
                     button {
                         r#type: "button",

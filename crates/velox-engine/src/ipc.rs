@@ -458,7 +458,10 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
-        IpcRequest::RunElevatedNetSetup => match HostsFileEditor::launch_elevated_net_setup() {
+        IpcRequest::RunElevatedNetSetup => match HostsFileEditor::launch_elevated_net_setup(
+            &engine.paths.config_dir,
+            &engine.paths.certs_dir,
+        ) {
             Ok(()) => IpcResponse::Ack,
             Err(e) => IpcResponse::Error(e.to_string()),
         },

@@ -368,6 +368,22 @@ impl VeloxEngine {
     pub async fn stop_all_services(&self) -> Result<(), EngineError> {
         let _guard = self.lifecycle_lock.lock().await;
         let _ = self.stop_web_unlocked().await;
+        let js_projects: Vec<ProjectRecord> = self
+            .projects
+            .read()
+            .map(|g| {
+                g.iter()
+                    .filter(|p| p.stack.is_js_runtime())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for proj in js_projects {
+            let _ = self
+                .sleep_wake
+                .sleep_or_stop_project(&proj, &self.supervisor, false)
+                .await;
+        }
         self.stop_mariadb_unlocked().await?;
         Ok(())
     }
@@ -651,7 +667,8 @@ impl VeloxEngine {
                         ProjectRunState::Stopped
                     }
                 } else {
-                    self.sleep_wake.project_state(&proj)
+                    self.sleep_wake
+                        .project_state_with_supervisor(&proj, Some(&self.supervisor))
                 };
                 (proj, state)
             })
@@ -712,7 +729,13 @@ impl VeloxEngine {
                 .read()
                 .map(|s| s.mariadb_port)
                 .unwrap_or(3306);
-            let _ = EnvSync::sync_project_env(&record, maria_port);
+            if let Err(e) = EnvSync::sync_project_env(&record, maria_port) {
+                self.log_hub.push(LogEntry::now(
+                    ServiceId::Project(record.id.clone()),
+                    true,
+                    format!("Gagal auto-sync .env untuk {}: {e}", record.domain),
+                ));
+            }
         }
 
         self.log_hub.push(LogEntry::now(
@@ -830,12 +853,11 @@ impl VeloxEngine {
         if domains.is_empty() {
             return true;
         }
-        let Ok(hosts_text) = std::fs::read_to_string(HostsFileEditor::windows_hosts_path()) else {
+        let Ok(hosts_bytes) = std::fs::read(HostsFileEditor::windows_hosts_path()) else {
             return false;
         };
-        domains
-            .iter()
-            .all(|d| hosts_text.contains(&format!("127.0.0.1 {d}")))
+        let hosts_text = String::from_utf8_lossy(&hosts_bytes);
+        HostsFileEditor::contains_all_domains(&hosts_text, &domains)
     }
 
     fn find_project(&self, id: &str) -> Result<ProjectRecord, EngineError> {
