@@ -62,8 +62,35 @@
       transition-delay: 320ms;
     }
 
-    /* Subtle hover elevation on cards & frames */
-    [data-ui="hero-preview-window"],
+    /* 3D Perspective Tilted Frameless Hero Dashboard */
+    .hero-tilt-stage {
+      perspective: 1400px;
+    }
+
+    .hero-tilt-img {
+      transform: rotateY(-12deg) rotateX(6deg) rotateZ(-2.2deg) scale(1.05);
+      transform-origin: 22% 45%;
+      border-radius: 16px;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: -20px 28px 64px -22px rgba(0, 0, 0, 0.16);
+      transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .hero-tilt-stage:hover .hero-tilt-img {
+      transform: rotateY(-7deg) rotateX(3deg) rotateZ(-1deg) scale(1.06);
+    }
+
+    @media (max-width: 1023px) {
+      .hero-tilt-img {
+        transform: rotateY(-5deg) rotateX(3deg) rotateZ(-1deg) scale(1.01);
+        transform-origin: center center;
+      }
+      .hero-tilt-stage:hover .hero-tilt-img {
+        transform: rotateY(-3deg) rotateX(2deg) rotateZ(-0.5deg) scale(1.02);
+      }
+    }
+
+    /* Subtle hover elevation on cards */
     [data-ui="download"] article {
       transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 280ms ease;
     }
@@ -152,7 +179,7 @@
 
   <main>
     <!-- HERO SECTION -->
-    <section data-ui="hero" class="w-full bg-white">
+    <section data-ui="hero" class="w-full bg-white overflow-x-clip">
       <div class="max-w-[1200px] mx-auto px-5 md:px-10 pt-10 pb-14 lg:pt-20 lg:pb-24">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
 
@@ -195,76 +222,25 @@
             </p>
           </div>
 
-          <!-- Right Column: Real Velox Dashboard Showcase Card -->
-          <div data-reveal data-delay="2" class="lg:col-span-6 lg:pl-2">
-            <div class="relative sm:pt-8 sm:pl-6">
-
-              <!-- Floating Toast Overlay -->
+          <!-- Right Column: 3D Tilted Frameless Dashboard Showcase with Smooth Fade -->
+          <div data-reveal data-delay="2" class="lg:col-span-6 lg:-mr-16">
+            <div class="hero-tilt-stage relative py-4 lg:py-6">
+              <img
+                src="assets/velox-dashboard.png"
+                alt="Tampilan asli dashboard Velox Control Panel"
+                class="hero-tilt-img w-full h-auto block select-none"
+              />
+              <!-- Smooth bottom & right gradient fade into hero white canvas -->
               <div
-                class="hidden sm:flex items-center gap-3 bg-white border border-[#1A1A1A] px-3.5 py-2.5 absolute top-0 left-0 z-20">
-                <span class="w-6 h-6 bg-[#0B0B0B] text-white flex items-center justify-center shrink-0">
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path d="M3.5 8.5L6.5 11.5L12.5 5" stroke="currentColor" stroke-width="1.75"
-                      stroke-linecap="square" />
-                  </svg>
-                </span>
-                <div>
-                  <p id="hero-toast-title" class="text-[12px] font-medium text-[#0B0B0B] leading-tight">Web :80 &amp;
-                    MySQL :3306 aktif</p>
-                  <p class="font-['Geist_Mono',monospace] text-[9px] tracking-[0.08em] uppercase text-[#888888] mt-0.5">
-                    100% PURE RUST ENGINE</p>
-                </div>
-              </div>
-
-              <!-- Real App Window Frame -->
-              <div data-ui="hero-preview-window" class="relative z-10 bg-white border border-[#1A1A1A]">
-                <!-- Window Top Bar -->
-                <div class="h-8 border-b border-[#E5E5E5] px-3.5 flex items-center justify-between bg-[#FAFAFA]">
-                  <div class="flex items-center gap-1.5" aria-hidden="true">
-                    <span class="w-2 h-2 bg-[#0B0B0B]"></span>
-                    <span class="w-2 h-2 bg-[#D4D4D4]"></span>
-                    <span class="w-2 h-2 bg-[#D4D4D4]"></span>
-                  </div>
-                  <span class="font-['Geist_Mono',monospace] text-[10px] text-[#525252]">Velox Control Panel &mdash;
-                    v1.1.0</span>
-                  <span class="font-['Geist_Mono',monospace] text-[9px] uppercase text-[#888888]">RUST</span>
-                </div>
-
-                <!-- Real Screenshot of Velox Dashboard -->
-                <div class="bg-[#F3F4F2] overflow-hidden border-b border-[#E5E5E5]">
-                  <img src="assets/velox-dashboard.png" alt="Tampilan asli dashboard Velox Control Panel"
-                    class="w-full h-auto block object-cover" />
-                </div>
-
-                <!-- Interactive Status Footer inside Hero Card -->
-                <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-2 bg-white relative">
-                  <div>
-                    <p id="hero-status-line" class="text-[11.5px] font-medium text-[#0B0B0B] leading-tight">PHP 8.3
-                      &middot; MariaDB 11.4 &middot; HTTPS *.test</p>
-                    <p
-                      class="font-['Geist_Mono',monospace] text-[8.5px] tracking-[0.08em] uppercase text-[#888888] mt-0.5">
-                      MODE SYSTEM TRAY &middot; HEMAT RAM</p>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <a href="#preview"
-                      class="inline-flex items-center gap-1.5 border border-[#1A1A1A] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#0B0B0B] hover:bg-[#F5F5F5] transition-colors">
-                      <span>Perbesar</span>
-                    </a>
-                    <button id="hero-toggle-btn" type="button"
-                      class="inline-flex items-center gap-1.5 bg-[#0B0B0B] text-white px-3 py-1.5 text-[11px] font-medium hover:bg-[#262626] transition-colors cursor-pointer">
-                      <span id="hero-toggle-text">Start All</span>
-                    </button>
-                  </div>
-
-                  <!-- Floating Tag -->
-                  <div class="hidden sm:flex flex-col items-start pointer-events-none absolute -bottom-5 -right-4 z-20"
-                    aria-hidden="true">
-                    <span
-                      class="bg-[#0B0B0B] text-white font-['Geist_Mono',monospace] text-[8.5px] tracking-[0.08em] uppercase px-2 py-0.5 border border-white">4.69
-                      MB BINARY</span>
-                  </div>
-                </div>
-              </div>
+                aria-hidden="true"
+                class="pointer-events-none absolute inset-x-0 -bottom-2 h-[48%]"
+                style="background: linear-gradient(to top, #FFFFFF 12%, rgba(255,255,255,0.78) 42%, rgba(255,255,255,0) 100%);"
+              ></div>
+              <div
+                aria-hidden="true"
+                class="hidden lg:block pointer-events-none absolute inset-y-0 -right-2 w-[26%]"
+                style="background: linear-gradient(to left, #FFFFFF 8%, rgba(255,255,255,0) 100%);"
+              ></div>
             </div>
           </div>
         </div>
