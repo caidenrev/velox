@@ -186,15 +186,20 @@ impl ApiRunner {
 
     pub async fn execute(&self, spec: &ApiRequestSpec) -> Result<ApiResponseSnapshot, EngineError> {
         let mut url = Self::normalize_url(&spec.url)?;
-        {
+        let active_params: Vec<(&str, &str)> = spec
+            .query_params
+            .iter()
+            .filter(|row| row.enabled && !row.key.trim().is_empty())
+            .map(|row| (row.key.trim(), row.value.as_str()))
+            .collect();
+        if !active_params.is_empty() {
             let mut pairs = url.query_pairs_mut();
-            for row in &spec.query_params {
-                if row.enabled && !row.key.trim().is_empty() {
-                    pairs.append_pair(row.key.trim(), &row.value);
-                }
+            for (k, v) in active_params {
+                pairs.append_pair(k, v);
             }
         }
 
+        let target_label = url.as_str().to_string();
         let method = reqwest::Method::from_bytes(spec.method.as_str().as_bytes())
             .map_err(|e| EngineError::Runtime(format!("HTTP method tidak valid: {e}")))?;
 
@@ -238,10 +243,19 @@ impl ApiRunner {
         }
 
         let started = Instant::now();
-        let mut resp = req_builder
-            .send()
-            .await
-            .map_err(|e| EngineError::Runtime(format!("Request gagal: {e}")))?;
+        let mut resp = req_builder.send().await.map_err(|e| {
+            if e.is_connect() {
+                EngineError::Runtime(format!(
+                    "Tidak bisa terhubung ke {target_label} — pastikan Web Server / project sudah dinyalakan (Start) di Control Panel atau Projects."
+                ))
+            } else if e.is_timeout() {
+                EngineError::Runtime(format!(
+                    "Request ke {target_label} timeout setelah 30 detik."
+                ))
+            } else {
+                EngineError::Runtime(format!("Request gagal ({target_label}): {e}"))
+            }
+        })?;
 
         let status = resp.status();
         let status_code = status.as_u16();

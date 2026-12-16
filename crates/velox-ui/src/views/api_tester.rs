@@ -306,7 +306,7 @@ pub fn ApiTesterView(
                     div { class: "api-url-bar",
                         select {
                             class: "velox-select",
-                            style: "flex: 1;",
+                            style: "width: 100%; flex: 1 1 160px;",
                             value: "{selected_project_id}",
                             onchange: move |e| {
                                 selected_project_id.set(e.value());

@@ -1240,6 +1240,8 @@ html, body {
 
 .api-sidebar-col {
   grid-column: span 4 / span 4;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1247,6 +1249,7 @@ html, body {
 
 .api-main-col {
   grid-column: span 8 / span 8;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1263,10 +1266,13 @@ html, body {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .velox-select {
   height: 36px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 10px;
   border-radius: 11px;
   border: 1px solid rgba(0, 0, 0, 0.12);
@@ -1274,6 +1280,8 @@ html, body {
   color: #141517;
   font-size: 12.5px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
   outline: none;
   cursor: pointer;
 }
