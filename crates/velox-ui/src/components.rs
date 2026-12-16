@@ -35,10 +35,28 @@ pub fn FloatingRail(
         "rail-btn"
     };
 
+    let rail_slot: Option<usize> = if runtimes_open {
+        Some(4)
+    } else {
+        match active_tab {
+            ActiveTab::Dashboard => Some(0),
+            ActiveTab::Database => Some(2),
+            ActiveTab::ApiTester => Some(3),
+            _ => None,
+        }
+    };
+    let capsule_y = rail_slot.unwrap_or(0) * 44;
+    let capsule_op = if rail_slot.is_some() { "1" } else { "0" };
+
     rsx! {
         aside {
             aria_label: "Quick rail",
             class: "velox-rail",
+
+            div {
+                class: "rail-active-capsule",
+                style: "transform: translateY({capsule_y}px); opacity: {capsule_op};",
+            }
 
             button {
                 r#type: "button",
@@ -200,6 +218,34 @@ pub fn TopHeader(
         }
     };
 
+    // Measure active top-nav pill and glide the sliding capsule smoothly on tab change & resize
+    use_effect(move || {
+        let _tab = active_tab;
+        let _conflicts = conflict_count;
+        let _ = document::eval(
+            r#"
+            (function() {
+                function syncCapsule() {
+                    var nav = document.getElementById('velox-top-nav');
+                    var cap = document.getElementById('velox-nav-capsule');
+                    if (!nav || !cap) return;
+                    var active = nav.querySelector('.nav-pill-active');
+                    if (!active) { cap.style.opacity = '0'; return; }
+                    nav.classList.add('nav-capsule-ready');
+                    cap.style.width = active.offsetWidth + 'px';
+                    cap.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+                    cap.style.opacity = '1';
+                }
+                requestAnimationFrame(syncCapsule);
+                if (!window.__veloxNavResizeBound) {
+                    window.__veloxNavResizeBound = true;
+                    window.addEventListener('resize', syncCapsule);
+                }
+            })();
+            "#,
+        );
+    });
+
     rsx! {
         header { class: "velox-header",
             div {
@@ -250,8 +296,10 @@ pub fn TopHeader(
             }
 
             nav {
+                id: "velox-top-nav",
                 aria_label: "Primary navigation",
                 class: "top-pill-nav",
+                div { id: "velox-nav-capsule", class: "nav-active-capsule" }
                 button {
                     r#type: "button",
                     class: "{tab_cls(ActiveTab::Dashboard)}",

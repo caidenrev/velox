@@ -275,6 +275,7 @@ pub fn DashboardView(
                             }
                         }
                         svg {
+                            class: "spark-bars",
                             width: "58",
                             height: "46",
                             view_box: "0 0 58 46",
@@ -367,6 +368,7 @@ pub fn DashboardView(
                             }
                         }
                         svg {
+                            class: "spark-bars",
                             width: "76",
                             height: "44",
                             view_box: "0 0 76 44",

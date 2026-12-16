@@ -108,7 +108,29 @@ html, body {
   }
 }
 
+.rail-active-capsule {
+  position: absolute;
+  top: 10px;
+  left: 7px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  z-index: 0;
+  pointer-events: none;
+  transition: transform 340ms cubic-bezier(0.22, 1.15, 0.36, 1), opacity 200ms ease;
+}
+
+@media (max-width: 960px) {
+  .rail-active-capsule {
+    display: none;
+  }
+}
+
 .rail-btn {
+  position: relative;
+  z-index: 1;
   width: 36px;
   height: 36px;
   border-radius: 9999px;
@@ -119,7 +141,7 @@ html, body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.2s ease, transform 0.15s ease;
 }
 
 .rail-btn:hover {
@@ -127,9 +149,19 @@ html, body {
   color: #FFFFFF;
 }
 
+.rail-btn:active {
+  transform: scale(0.92);
+}
+
 .rail-btn-active {
-  background-color: #FFFFFF !important;
+  background-color: transparent !important;
   color: #141517 !important;
+}
+
+@media (max-width: 960px) {
+  .rail-btn-active {
+    background-color: #FFFFFF !important;
+  }
 }
 
 .rail-divider {
@@ -180,6 +212,7 @@ html, body {
 }
 
 .top-pill-nav {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -190,6 +223,25 @@ html, body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.035);
 }
 
+.nav-active-capsule {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: calc(100% - 8px);
+  border-radius: 9999px;
+  background-color: #141517;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 320ms cubic-bezier(0.22, 1.12, 0.36, 1), width 320ms cubic-bezier(0.22, 1.12, 0.36, 1), opacity 180ms ease;
+}
+
+.velox-shell[data-theme="dark"] .nav-active-capsule {
+  background-color: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.16);
+}
+
 .velox-shell[data-theme="dark"] .top-pill-nav {
   background-color: #1B1C1F;
   border-color: rgba(255, 255, 255, 0.08);
@@ -197,6 +249,8 @@ html, body {
 }
 
 .nav-pill {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   padding: 6px 15px;
@@ -209,9 +263,10 @@ html, body {
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.2s ease, background-color 0.2s ease, transform 0.12s ease;
 }
 
+.nav-pill:active { transform: scale(0.96); }
 .nav-pill:hover { color: #141517; }
 .velox-shell[data-theme="dark"] .nav-pill { color: rgba(255, 255, 255, 0.62); }
 .velox-shell[data-theme="dark"] .nav-pill:hover { color: #FFFFFF; }
@@ -224,6 +279,10 @@ html, body {
 .velox-shell[data-theme="dark"] .nav-pill-active {
   background-color: #FFFFFF !important;
   color: #111214 !important;
+}
+
+.top-pill-nav.nav-capsule-ready .nav-pill-active {
+  background-color: transparent !important;
 }
 
 .pill-count {
@@ -1670,4 +1729,152 @@ html, body {
   background-color: #0E0F11;
   color: #E5E7EB;
   border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Fluid Micro-Interactions, View Transitions & Animated Diagrams */
+@keyframes veloxViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes veloxModalPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes veloxBarGrow {
+  from {
+    opacity: 0.25;
+    transform: scaleY(0.08);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes erdLineDraw {
+  from {
+    stroke-dashoffset: 620;
+    opacity: 0.2;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes erdCardPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes veloxPulseRing {
+  0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+}
+
+.velox-main {
+  animation: veloxViewEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.modal-card {
+  animation: veloxModalPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.status-dot-green {
+  animation: veloxPulseRing 2.2s ease-out infinite;
+}
+
+.spark-bars rect {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: veloxBarGrow 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: opacity 150ms ease, transform 180ms ease;
+}
+
+.spark-bars rect:nth-child(2) { animation-delay: 40ms; }
+.spark-bars rect:nth-child(3) { animation-delay: 80ms; }
+.spark-bars rect:nth-child(4) { animation-delay: 120ms; }
+.spark-bars rect:nth-child(5) { animation-delay: 160ms; }
+.spark-bars rect:nth-child(6) { animation-delay: 200ms; }
+.spark-bars rect:nth-child(7) { animation-delay: 240ms; }
+.spark-bars rect:nth-child(8) { animation-delay: 280ms; }
+.spark-bars rect:hover { opacity: 0.8; }
+
+.erd-edge-path {
+  stroke-dasharray: 620;
+  stroke-dashoffset: 0;
+  animation: erdLineDraw 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: stroke 180ms ease, stroke-width 180ms ease;
+}
+
+.erd-edge-group:hover .erd-edge-path {
+  stroke: #22C55E;
+  stroke-width: 2.4;
+}
+
+.erd-node-group {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: erdCardPop 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: filter 180ms ease;
+}
+
+.erd-node-group:hover {
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.18));
+}
+
+.btn-primary-pill,
+.btn-outline-pill,
+.btn-danger-pill,
+.btn-stop-pill,
+.quick-tile,
+.seg-btn {
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease, box-shadow 160ms ease;
+}
+
+.btn-primary-pill:active,
+.btn-outline-pill:active,
+.btn-danger-pill:active,
+.btn-stop-pill:active,
+.quick-tile:active {
+  transform: scale(0.97);
+}
+
+.project-card,
+.kpi-card {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 200ms ease;
+}
+
+.project-card:hover,
+.kpi-card:hover {
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

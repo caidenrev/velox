@@ -953,30 +953,35 @@ pub fn DatabaseView(
                                                                         {
                                                                             let (x1, y1, c1, c2, x2, y2) = erd_edge_geometry(from_node, to_node, rel);
                                                                             rsx! {
-                                                                                g { key: "rel-{r_idx}",
+                                                                                g { key: "rel-{r_idx}", class: "erd-edge-group",
                                                                                     path {
+                                                                                        class: "erd-edge-path",
                                                                                         d: "M {x1} {y1} C {c1} {y1}, {c2} {y2}, {x2} {y2}",
                                                                                         fill: "none",
                                                                                         stroke: "#6B7077",
                                                                                         stroke_width: "1.75",
                                                                                     }
-                                                                                    circle { cx: "{x1}", cy: "{y1}", r: "3.5", fill: "#F59E0B" }
-                                                                                    circle { cx: "{x2}", cy: "{y2}", r: "3.5", fill: "#22C55E" }
+                                                                                    circle { class: "erd-dot", cx: "{x1}", cy: "{y1}", r: "3.5", fill: "#F59E0B" }
+                                                                                    circle { class: "erd-dot", cx: "{x2}", cy: "{y2}", r: "3.5", fill: "#22C55E" }
                                                                                 }
                                                                             }
                                                                         }
                                                                     }
                                                                 }
 
-                                                                // Table entity cards (theme-aware Light & Dark)
-                                                                for tbl in schema.tables.iter() {
+                                                                // Table entity cards (theme-aware Light & Dark + staggered entrance)
+                                                                for (t_idx, tbl) in schema.tables.iter().enumerate() {
                                                                     {
                                                                         let is_dark = theme == ThemeMode::Dark;
                                                                         let card_fill = if is_dark { "#1E2025" } else { "#FFFFFF" };
                                                                         let card_stroke = if is_dark { "rgba(255,255,255,0.14)" } else { "rgba(0,0,0,0.12)" };
                                                                         let type_fill = if is_dark { "#9CA3AF" } else { "#6B7280" };
+                                                                        let delay_ms = (t_idx.min(10)) * 45;
                                                                         rsx! {
-                                                                            g { key: "tbl-{tbl.name}",
+                                                                            g {
+                                                                                key: "tbl-{tbl.name}",
+                                                                                class: "erd-node-group",
+                                                                                style: "animation-delay: {delay_ms}ms;",
                                                                                 rect {
                                                                                     x: "{tbl.x}",
                                                                                     y: "{tbl.y}",
