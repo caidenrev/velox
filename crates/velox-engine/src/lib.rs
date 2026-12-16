@@ -1,11 +1,15 @@
 pub mod analytics;
 pub mod config;
 pub mod desktop_actions;
+pub mod env_sync;
 pub mod error;
 pub mod fastcgi;
 pub mod ipc;
 pub mod log_hub;
+pub mod net_trust;
 pub mod port_doctor;
+pub mod projects;
+pub mod proxy;
 pub mod runtimes;
 pub mod supervisor;
 pub mod web_server;
@@ -18,23 +22,30 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analytics::{scan_workspace_analytics, HttpTrafficTracker, WorkspaceAnalytics};
 use config::{seed_default_www_welcome, AppSettings, ConfigStore, ThemeMode, VeloxPaths};
+use env_sync::EnvSync;
 use error::EngineError;
 use log_hub::{LogEntry, LogHub, ServiceId};
+use net_trust::{CertManager, HostsFileEditor};
 use port_doctor::{PortDoctor, PortStatus};
+use projects::{ProjectRecord, ProjectRunState, ProjectStore, StackDetector};
+use proxy::SleepWakeController;
 use runtimes::{
     start_php_fastcgi, DownloadProgress, MariaDbManager, RuntimeBootstrapper, RuntimeKind,
 };
 use supervisor::{JobSupervisor, ServiceState};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{watch, Mutex};
-use web_server::{LocalWebServer, WebServerHandle};
+use web_server::{LocalWebServer, ProxyRouterContext, WebServerHandle};
 
 pub struct VeloxEngine {
     pub paths: VeloxPaths,
     pub settings: RwLock<AppSettings>,
     pub log_hub: Arc<LogHub>,
-    pub supervisor: JobSupervisor,
+    pub supervisor: Arc<JobSupervisor>,
     pub mariadb: MariaDbManager,
+    pub cert_manager: Arc<CertManager>,
+    pub projects: Arc<RwLock<Vec<ProjectRecord>>>,
+    pub sleep_wake: Arc<SleepWakeController>,
     pub traffic: Arc<HttpTrafficTracker>,
     pub bootstrap_progress_tx: watch::Sender<Option<DownloadProgress>>,
     pub bootstrap_progress_rx: watch::Receiver<Option<DownloadProgress>>,
@@ -79,7 +90,9 @@ impl VeloxEngine {
             "Control Panel siap.".into(),
         ));
 
-        let supervisor = JobSupervisor::new(log_hub.clone())?;
+        let supervisor = Arc::new(JobSupervisor::new(log_hub.clone())?);
+        let cert_manager = CertManager::load_or_init(&paths.certs_dir)?;
+        let loaded_projects = ProjectStore::load_or_recover(&paths.config_dir)?;
         let (bootstrap_progress_tx, bootstrap_progress_rx) = watch::channel(None);
         Ok(Arc::new(Self {
             paths,
@@ -87,6 +100,9 @@ impl VeloxEngine {
             log_hub,
             supervisor,
             mariadb: MariaDbManager,
+            cert_manager,
+            projects: Arc::new(RwLock::new(loaded_projects)),
+            sleep_wake: Arc::new(SleepWakeController::new()),
             traffic: Arc::new(HttpTrafficTracker::new()),
             bootstrap_progress_tx,
             bootstrap_progress_rx,
@@ -352,6 +368,22 @@ impl VeloxEngine {
     pub async fn stop_all_services(&self) -> Result<(), EngineError> {
         let _guard = self.lifecycle_lock.lock().await;
         let _ = self.stop_web_unlocked().await;
+        let js_projects: Vec<ProjectRecord> = self
+            .projects
+            .read()
+            .map(|g| {
+                g.iter()
+                    .filter(|p| p.stack.is_js_runtime())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for proj in js_projects {
+            let _ = self
+                .sleep_wake
+                .sleep_or_stop_project(&proj, &self.supervisor, false)
+                .await;
+        }
         self.stop_mariadb_unlocked().await?;
         Ok(())
     }
@@ -361,25 +393,40 @@ impl VeloxEngine {
             return Ok(());
         }
 
-        let (http_port, php_fcgi_port) = {
+        let (http_port, https_port, php_fcgi_port, idle_sleep_minutes) = {
             let s = self
                 .settings
                 .read()
                 .map_err(|_| EngineError::Runtime("Gagal membaca pengaturan".into()))?;
-            (s.http_port, s.php_fcgi_port)
+            (
+                s.http_port,
+                s.https_port,
+                s.php_fcgi_port,
+                s.idle_sleep_minutes,
+            )
         };
 
         // Bind HTTP port first so a port-80 conflict never leaks a background php-cgi.exe process.
         let bind_addr = SocketAddr::from(([127, 0, 0, 1], http_port));
         let www_dir = self.effective_www_dir();
         let _ = std::fs::create_dir_all(&www_dir);
-        let handle = LocalWebServer::start(
-            bind_addr,
+        let https_cfg = self
+            .cert_manager
+            .rustls_server_config()
+            .ok()
+            .map(|tls| (SocketAddr::from(([127, 0, 0, 1], https_port)), tls));
+
+        let ctx = ProxyRouterContext {
             www_dir,
-            self.php_fcgi_addr.clone(),
-            self.traffic.clone(),
-            self.log_hub.clone(),
-        )
+            php_fcgi_addr: self.php_fcgi_addr.clone(),
+            projects: self.projects.clone(),
+            sleep_wake: self.sleep_wake.clone(),
+            supervisor: self.supervisor.clone(),
+            traffic: self.traffic.clone(),
+            log_hub: self.log_hub.clone(),
+        };
+
+        let handle = LocalWebServer::start(bind_addr, https_cfg, idle_sleep_minutes, ctx)
         .await
         .map_err(|e| {
             let msg = format!(
@@ -597,6 +644,228 @@ impl VeloxEngine {
 
     pub fn service_state(&self, id: &ServiceId) -> ServiceState {
         self.supervisor.state(id)
+    }
+
+    pub fn list_projects_with_states(&self) -> Vec<(ProjectRecord, ProjectRunState)> {
+        let list = self
+            .projects
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let web_on = self.is_web_running();
+        list.into_iter()
+            .map(|proj| {
+                let state = if proj.stack.is_php_runtime() {
+                    if web_on {
+                        ProjectRunState::Running {
+                            pid: std::process::id(),
+                            internal_port: self
+                                .web_bound_port()
+                                .unwrap_or_else(|| self.settings.read().map(|s| s.http_port).unwrap_or(80)),
+                        }
+                    } else {
+                        ProjectRunState::Stopped
+                    }
+                } else {
+                    self.sleep_wake
+                        .project_state_with_supervisor(&proj, Some(&self.supervisor))
+                };
+                (proj, state)
+            })
+            .collect()
+    }
+
+    pub fn add_project(
+        &self,
+        path: PathBuf,
+        custom_domain: Option<String>,
+        db_name: Option<String>,
+        sync_env: bool,
+    ) -> Result<ProjectRecord, EngineError> {
+        let detected = StackDetector::detect(&path)?;
+        let domain = custom_domain
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .map(ProjectRecord::normalize_domain)
+            .unwrap_or(detected.suggested_domain);
+
+        let record = {
+            let mut guard = self
+                .projects
+                .write()
+                .map_err(|_| EngineError::Runtime("Gagal mengunci daftar project".into()))?;
+            if guard.iter().any(|p| p.domain == domain) {
+                return Err(EngineError::Runtime(format!(
+                    "Domain {domain} sudah terdaftar. Gunakan nama domain lain."
+                )));
+            }
+            let slug = ProjectRecord::slugify(&detected.name);
+            let id = ProjectStore::unique_id(&guard, &slug);
+            let internal_port = if detected.needs_internal_port {
+                Some(ProjectStore::allocate_internal_port(&guard))
+            } else {
+                None
+            };
+            let rec = ProjectRecord {
+                id,
+                name: detected.name,
+                domain,
+                root_path: path,
+                docroot: detected.docroot,
+                stack: detected.stack,
+                internal_port,
+                dev_command: detected.dev_command,
+                db_name: db_name.filter(|s| !s.trim().is_empty()),
+                auto_sleep: detected.needs_internal_port,
+            };
+            guard.push(rec.clone());
+            ProjectStore::save_atomic(&self.paths.config_dir, &guard)?;
+            rec
+        };
+
+        if sync_env {
+            let maria_port = self
+                .settings
+                .read()
+                .map(|s| s.mariadb_port)
+                .unwrap_or(3306);
+            if let Err(e) = EnvSync::sync_project_env(&record, maria_port) {
+                self.log_hub.push(LogEntry::now(
+                    ServiceId::Project(record.id.clone()),
+                    true,
+                    format!("Gagal auto-sync .env untuk {}: {e}", record.domain),
+                ));
+            }
+        }
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::Velox,
+            false,
+            format!(
+                "Project {} ({}) ditambahkan -> https://{}",
+                record.name,
+                record.stack.display_label(),
+                record.domain
+            ),
+        ));
+        Ok(record)
+    }
+
+    pub fn scan_and_import_www_projects(&self) -> Result<usize, EngineError> {
+        let www = self.effective_www_dir();
+        let mut added = 0usize;
+        if let Ok(entries) = std::fs::read_dir(&www) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let already_registered = self
+                    .projects
+                    .read()
+                    .ok()
+                    .is_some_and(|list| list.iter().any(|p| p.root_path == path));
+                if !already_registered && self.add_project(path, None, None, false).is_ok() {
+                    added += 1;
+                }
+            }
+        }
+        Ok(added)
+    }
+
+    pub async fn remove_project(&self, id: &str) -> Result<(), EngineError> {
+        let removed = {
+            let mut guard = self
+                .projects
+                .write()
+                .map_err(|_| EngineError::Runtime("Gagal mengunci daftar project".into()))?;
+            let pos = guard
+                .iter()
+                .position(|p| p.id == id)
+                .ok_or_else(|| EngineError::Runtime("Project tidak ditemukan.".into()))?;
+            let rec = guard.remove(pos);
+            ProjectStore::save_atomic(&self.paths.config_dir, &guard)?;
+            rec
+        };
+
+        let _ = self
+            .sleep_wake
+            .sleep_or_stop_project(&removed, &self.supervisor, false)
+            .await;
+        self.log_hub.push(LogEntry::now(
+            ServiceId::Velox,
+            false,
+            format!("Project {} ({}) dihapus dari daftar.", removed.name, removed.domain),
+        ));
+        Ok(())
+    }
+
+    pub async fn wake_project(&self, id: &str) -> Result<(), EngineError> {
+        let proj = self.find_project(id)?;
+        if proj.stack.is_php_runtime() {
+            return self.start_web_server().await;
+        }
+        self.sleep_wake
+            .wake_project(&proj, Some(&self.supervisor), Some(&self.log_hub))
+            .await
+    }
+
+    pub async fn sleep_project(&self, id: &str) -> Result<(), EngineError> {
+        let proj = self.find_project(id)?;
+        self.sleep_wake
+            .sleep_or_stop_project(&proj, &self.supervisor, true)
+            .await
+    }
+
+    pub async fn stop_project(&self, id: &str) -> Result<(), EngineError> {
+        let proj = self.find_project(id)?;
+        self.sleep_wake
+            .sleep_or_stop_project(&proj, &self.supervisor, false)
+            .await
+    }
+
+    pub fn sync_project_env(&self, id: &str) -> Result<PathBuf, EngineError> {
+        let proj = self.find_project(id)?;
+        let maria_port = self
+            .settings
+            .read()
+            .map(|s| s.mariadb_port)
+            .unwrap_or(3306);
+        let env_path = EnvSync::sync_project_env(&proj, maria_port)?;
+        self.log_hub.push(LogEntry::now(
+            ServiceId::Project(proj.id.clone()),
+            false,
+            format!(".env disinkronkan untuk {} (port MySQL :{maria_port})", proj.domain),
+        ));
+        Ok(env_path)
+    }
+
+    pub fn is_hosts_synced(&self) -> bool {
+        let domains: Vec<String> = self
+            .projects
+            .read()
+            .map(|g| g.iter().map(|p| p.domain.clone()).collect())
+            .unwrap_or_default();
+        if domains.is_empty() {
+            return true;
+        }
+        let Ok(hosts_bytes) = std::fs::read(HostsFileEditor::windows_hosts_path()) else {
+            return false;
+        };
+        let hosts_text = String::from_utf8_lossy(&hosts_bytes);
+        HostsFileEditor::contains_all_domains(&hosts_text, &domains)
+    }
+
+    fn find_project(&self, id: &str) -> Result<ProjectRecord, EngineError> {
+        self.projects
+            .read()
+            .ok()
+            .and_then(|list| list.iter().find(|p| p.id == id).cloned())
+            .ok_or_else(|| EngineError::Runtime("Project tidak ditemukan.".into()))
     }
 
     pub fn daemon_memory_bytes(&self) -> u64 {

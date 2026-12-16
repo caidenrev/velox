@@ -16,7 +16,9 @@ use crate::desktop_actions::{
 };
 use crate::error::EngineError;
 use crate::log_hub::{LogEntry, ServiceId};
+use crate::net_trust::HostsFileEditor;
 use crate::port_doctor::{PortDoctor, PortStatus};
+use crate::projects::{ProjectRecord, ProjectRunState};
 use crate::runtimes::{DownloadProgress, RuntimeKind};
 use crate::supervisor::ServiceState;
 use crate::VeloxEngine;
@@ -48,6 +50,8 @@ pub struct EngineSnapshot {
     pub recent_logs: Vec<LogEntry>,
     pub analytics: WorkspaceAnalytics,
     pub http_traffic: HttpTrafficStats,
+    pub projects: Vec<(ProjectRecord, ProjectRunState)>,
+    pub hosts_synced: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +78,19 @@ pub enum IpcRequest {
     OpenConfigFile(ConfigTarget),
     SetWwwDir(String),
     RefreshAnalytics,
+    AddProject {
+        path: PathBuf,
+        domain: Option<String>,
+        db_name: Option<String>,
+        sync_env: bool,
+    },
+    ScanWwwProjects,
+    RemoveProject(String),
+    WakeProject(String),
+    SleepProject(String),
+    StopProject(String),
+    SyncProjectEnv(String),
+    RunElevatedNetSetup,
     RecentLogs(Option<ServiceId>),
 }
 
@@ -187,6 +204,8 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
     let web_bound_port = engine.web_bound_port();
     let analytics = engine.analytics_snapshot();
     let http_traffic = engine.traffic.snapshot();
+    let projects = engine.list_projects_with_states();
+    let hosts_synced = engine.is_hosts_synced();
 
     EngineSnapshot {
         settings,
@@ -206,6 +225,8 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         recent_logs,
         analytics,
         http_traffic,
+        projects,
+        hosts_synced,
     }
 }
 
@@ -232,6 +253,8 @@ async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
             recent_logs: Vec::new(),
             analytics: WorkspaceAnalytics::default(),
             http_traffic: HttpTrafficStats::default(),
+            projects: Vec::new(),
+            hosts_synced: true,
         })
 }
 
@@ -402,6 +425,46 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             let _ = tokio::task::spawn_blocking(move || eng.refresh_analytics()).await;
             IpcResponse::Snapshot(capture_snapshot_async(engine).await)
         }
+        IpcRequest::AddProject {
+            path,
+            domain,
+            db_name,
+            sync_env,
+        } => match engine.add_project(path, domain, db_name, sync_env) {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ScanWwwProjects => match engine.scan_and_import_www_projects() {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::RemoveProject(id) => match engine.remove_project(&id).await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::WakeProject(id) => match engine.wake_project(&id).await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::SleepProject(id) => match engine.sleep_project(&id).await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::StopProject(id) => match engine.stop_project(&id).await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::SyncProjectEnv(id) => match engine.sync_project_env(&id) {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::RunElevatedNetSetup => match HostsFileEditor::launch_elevated_net_setup(
+            &engine.paths.config_dir,
+            &engine.paths.certs_dir,
+        ) {
+            Ok(()) => IpcResponse::Ack,
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
         IpcRequest::RecentLogs(filter) => {
             IpcResponse::Logs(engine.log_hub.recent(filter.as_ref()))
         }
@@ -499,5 +562,47 @@ mod tests {
 
         let bad_client = IpcClient::new(client.port(), "wrong-token".into());
         assert!(bad_client.get_snapshot().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn adds_lists_and_removes_project_over_ipc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj_dir = tmp.path().join("toko-kampus");
+        fs::create_dir_all(proj_dir.join("public")).unwrap();
+        fs::write(proj_dir.join("artisan"), "<?php").unwrap();
+        fs::write(proj_dir.join("public/index.php"), "<?php").unwrap();
+
+        let paths = VeloxPaths::resolve(tmp.path(), tmp.path());
+        let engine = VeloxEngine::new(paths.clone()).unwrap();
+        let session_file = paths.config_dir.join("session.json");
+        let _server = IpcServer::bind_loopback(engine, &session_file)
+            .await
+            .unwrap();
+        let client = IpcClient::from_session_file(&session_file).unwrap();
+
+        let added = client
+            .call(IpcRequest::AddProject {
+                path: proj_dir.clone(),
+                domain: Some("kampus.test".into()),
+                db_name: Some("kampus_db".into()),
+                sync_env: true,
+            })
+            .await
+            .unwrap();
+        let IpcResponse::Snapshot(snap) = added else {
+            panic!("expected snapshot");
+        };
+        assert_eq!(snap.projects.len(), 1);
+        assert_eq!(snap.projects[0].0.domain, "kampus.test");
+        let proj_id = snap.projects[0].0.id.clone();
+
+        let removed = client
+            .call(IpcRequest::RemoveProject(proj_id))
+            .await
+            .unwrap();
+        let IpcResponse::Snapshot(after) = removed else {
+            panic!("expected snapshot");
+        };
+        assert!(after.projects.is_empty());
     }
 }

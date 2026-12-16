@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod elevated;
 mod single_instance;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ static STUDIO_BOOT_PROPS: OnceLock<StudioAppProps> = OnceLock::new();
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let is_studio_window = args.iter().any(|a| a == "--studio");
+    let is_elevated_setup = args.iter().any(|a| a == "--elevated-net-setup");
     let start_minimized = args.iter().any(|a| a == "--minimized");
 
     let paths = match resolve_host_paths() {
@@ -43,6 +45,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    if is_elevated_setup {
+        let config_dir = arg_value(&args, "--config-dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.config_dir.clone());
+        let certs_dir = arg_value(&args, "--certs-dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.certs_dir.clone());
+        if let Err(e) = elevated::run_elevated_net_setup(&config_dir, &certs_dir) {
+            eprintln!("Velox elevated net setup failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
 
     if is_studio_window {
         if let Err(e) = run_studio_window_process(&paths) {
@@ -56,6 +72,12 @@ fn main() {
         eprintln!("Velox daemon error: {e}");
         std::process::exit(1);
     }
+}
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].clone())
 }
 
 fn resolve_host_paths() -> Result<VeloxPaths, EngineError> {

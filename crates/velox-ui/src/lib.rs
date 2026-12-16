@@ -17,6 +17,7 @@ use views::{
     dashboard::DashboardView,
     drawers::RuntimeSetupModal,
     port_doctor::PortDoctorView,
+    projects::{AddProjectPayload, ProjectsView},
 };
 
 const OFFLINE_STYLESHEET: &str = include_str!("../assets/tailwind.css");
@@ -387,6 +388,135 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_add_proj = client.clone();
+    let trigger_add_project = move |payload: AddProjectPayload| {
+        let c = client_add_proj.clone();
+        spawn(async move {
+            match c
+                .call(IpcRequest::AddProject {
+                    path: std::path::PathBuf::from(payload.path),
+                    domain: payload.domain,
+                    db_name: payload.db_name,
+                    sync_env: payload.sync_env,
+                })
+                .await
+            {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(
+                        "Project berhasil ditambahkan. Klik Trust HTTPS & Sync hosts jika domain .test belum aktif.".into(),
+                    ));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_scan_www = client.clone();
+    let trigger_scan_www = move |_| {
+        let c = client_scan_www.clone();
+        spawn(async move {
+            match c.call(IpcRequest::ScanWwwProjects).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Scan www selesai ({} project terdaftar).",
+                        s.projects.len()
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_rm_proj = client.clone();
+    let trigger_remove_project = move |id: String| {
+        let c = client_rm_proj.clone();
+        spawn(async move {
+            match c.call(IpcRequest::RemoveProject(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => snapshot.set(s),
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_wake = client.clone();
+    let trigger_wake_project = move |id: String| {
+        let c = client_wake.clone();
+        spawn(async move {
+            match c.call(IpcRequest::WakeProject(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => snapshot.set(s),
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_sleep = client.clone();
+    let trigger_sleep_project = move |id: String| {
+        let c = client_sleep.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SleepProject(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => snapshot.set(s),
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_stop_proj = client.clone();
+    let trigger_stop_project = move |id: String| {
+        let c = client_stop_proj.clone();
+        spawn(async move {
+            match c.call(IpcRequest::StopProject(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => snapshot.set(s),
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_sync_env = client.clone();
+    let trigger_sync_env = move |id: String| {
+        let c = client_sync_env.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SyncProjectEnv(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(
+                        "File .env project berhasil disinkronkan dengan domain & port MySQL Velox."
+                            .into(),
+                    ));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_net_setup = client.clone();
+    let trigger_net_setup = move |_| {
+        allow_foreground_handoff();
+        let c = client_net_setup.clone();
+        spawn(async move {
+            match c.call(IpcRequest::RunElevatedNetSetup).await {
+                Ok(_) => {
+                    status_banner.set(Some(
+                        "Konfirmasi UAC Windows untuk menyinkronkan file hosts & memasang sertifikat HTTPS lokal."
+                            .into(),
+                    ));
+                }
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let open_url_dash = trigger_open_local_url.clone();
+    let open_url_proj = trigger_open_local_url.clone();
+
     let mut toggle_all_header = on_toggle_all_services.clone();
     let mut toggle_all_panel = on_toggle_all_services.clone();
     let open_www_rail = trigger_open_www.clone();
@@ -446,7 +576,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             on_toggle_web,
                             on_toggle_mariadb,
                             on_open_web: trigger_open_web,
-                            on_open_local_url: trigger_open_local_url,
+                            on_open_local_url: open_url_dash,
                             on_open_www: move |_| open_www_panel(),
                             on_open_dir: trigger_open_dir,
                             on_open_terminal: trigger_open_term,
@@ -471,9 +601,19 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                         }
                     },
                     ActiveTab::Projects => rsx! {
-                        MilestonePreviewCard {
-                            title: "Projects (Auto-Domain .test & Sleep Mode Next.js)",
-                            subtitle: "Untuk sekarang kamu sudah bisa langsung menaruh folder project PHP/HTML di C:\\velox\\www dan membukanya lewat http://localhost. Di Sprint 2, tab ini otomatis memberi domain cantik (*.test + HTTPS) dan Sleep Mode hemat RAM untuk project Next.js/React & Laravel.",
+                        ProjectsView {
+                            projects: snap.projects.clone(),
+                            www_dir_display: snap.www_dir.display().to_string(),
+                            hosts_synced: snap.hosts_synced,
+                            on_add_project: trigger_add_project,
+                            on_scan_www: trigger_scan_www,
+                            on_remove_project: trigger_remove_project,
+                            on_wake_project: trigger_wake_project,
+                            on_sleep_project: trigger_sleep_project,
+                            on_stop_project: trigger_stop_project,
+                            on_sync_env: trigger_sync_env,
+                            on_open_url: open_url_proj,
+                            on_run_net_setup: trigger_net_setup,
                         }
                     },
                     ActiveTab::ApiTester => rsx! {
@@ -565,6 +705,8 @@ mod tests {
                 status_5xx: 0,
                 recent_buckets: [0, 0, 1, 2, 0, 3, 2, 4],
             },
+            projects: Vec::new(),
+            hosts_synced: true,
         }
     }
 
@@ -704,5 +846,83 @@ mod tests {
         assert!(!html.contains("Kill PID 4"));
         assert!(html.contains(">Shift Port<"));
         assert!(html.contains("Auto-Shift Web (:80)"));
+    }
+
+    #[test]
+    fn renders_three_column_projects_kanban_board_with_test_domains_and_zero_emojis() {
+        use velox_engine::projects::{ProjectRecord, ProjectRunState, ProjectStack};
+
+        #[component]
+        fn ProjectsHarness() -> Element {
+            let projects = vec![
+                (
+                    ProjectRecord {
+                        id: "kampus".into(),
+                        name: "kampus".into(),
+                        domain: "kampus.test".into(),
+                        root_path: std::path::PathBuf::from("C:\\velox\\www\\kampus"),
+                        docroot: std::path::PathBuf::from("C:\\velox\\www\\kampus\\public"),
+                        stack: ProjectStack::Laravel,
+                        internal_port: None,
+                        dev_command: None,
+                        db_name: Some("kampus_db".into()),
+                        auto_sleep: false,
+                    },
+                    ProjectRunState::Running {
+                        pid: 1234,
+                        internal_port: 80,
+                    },
+                ),
+                (
+                    ProjectRecord {
+                        id: "portfolio".into(),
+                        name: "portfolio".into(),
+                        domain: "portfolio.test".into(),
+                        root_path: std::path::PathBuf::from("C:\\velox\\www\\portfolio"),
+                        docroot: std::path::PathBuf::from("C:\\velox\\www\\portfolio"),
+                        stack: ProjectStack::NextJs,
+                        internal_port: Some(4100),
+                        dev_command: Some("npm run dev".into()),
+                        db_name: None,
+                        auto_sleep: true,
+                    },
+                    ProjectRunState::Sleeping,
+                ),
+            ];
+            rsx! {
+                ProjectsView {
+                    projects,
+                    www_dir_display: "C:\\velox\\www".to_string(),
+                    hosts_synced: false,
+                    on_add_project: move |_| {},
+                    on_scan_www: move |_| {},
+                    on_remove_project: move |_| {},
+                    on_wake_project: move |_| {},
+                    on_sleep_project: move |_| {},
+                    on_stop_project: move |_| {},
+                    on_sync_env: move |_| {},
+                    on_open_url: move |_| {},
+                    on_run_net_setup: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(ProjectsHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Running / Awake"));
+        assert!(html.contains("Sleeping (On-Demand)"));
+        assert!(html.contains("Stopped"));
+        assert!(html.contains("https://kampus.test"));
+        assert!(html.contains("https://portfolio.test"));
+        assert!(html.contains("Trust HTTPS &amp; Sync hosts"));
+        assert!(html.contains(":4100"));
+        assert!(html.contains("FastCGI"));
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "ProjectsView must not contain emoji/symbol `{forbidden}`"
+            );
+        }
     }
 }

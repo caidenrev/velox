@@ -548,9 +548,16 @@ pub fn DashboardView(
                                                 button {
                                                     r#type: "button",
                                                     class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| on_navigate.call(ActiveTab::Database),
+                                                    IconDatabase { size: 13 }
+                                                    span { "Admin" }
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
                                                     onclick: move |_| on_open_mysql_cli.call(()),
                                                     IconTerminal { size: 13 }
-                                                    span { "MySQL CLI" }
+                                                    span { "CLI" }
                                                 }
                                                 button {
                                                     r#type: "button",
@@ -576,86 +583,114 @@ pub fn DashboardView(
                         }
                     }
 
-                    div { class: "section-header-inline mt-3",
+                    div { class: "services-footer-bar",
                         div { class: "text-xs muted-text",
                             "Root folder www: "
                             span { class: "port-chip", "{www_display}" }
                         }
-                        button {
-                            r#type: "button",
-                            class: "kpi-link-btn",
-                            style: "margin-top: 0;",
-                            onclick: move |_| bottom_tab.set(BottomTab::Folders),
-                            "Ubah / Kelola Folder"
+                        div { class: "row-actions",
+                            button {
+                                r#type: "button",
+                                class: "btn-outline-pill btn-sm",
+                                onclick: move |_| bottom_tab.set(BottomTab::Folders),
+                                "Ubah Folder"
+                            }
+                            button {
+                                r#type: "button",
+                                class: if any_running { "btn-stop-pill hero-start-btn" } else { "btn-primary-pill hero-start-btn" },
+                                onclick: move |_| on_toggle_all.call(()),
+                                if any_running {
+                                    IconStop { size: 13 }
+                                    span { "Stop All Services" }
+                                } else {
+                                    IconPlay { size: 13 }
+                                    span { "Start All" }
+                                }
+                            }
                         }
                     }
                 }
 
-                // Right: Laragon Quick Actions Card (100% SVG Icons, Zero Emoji)
+                // Right: Minimalist Single-Column Scrollable Quick Actions Card (100% SVG Icons)
                 aside { class: "bento-card panel-col-4",
-                    h2 { class: "card-title", "Quick Actions" }
+                    h2 { class: "card-title", style: "font-size: 14.5px;", "Quick Actions" }
 
-                    button {
-                        r#type: "button",
-                        class: if any_running { "btn-stop-pill hero-start-btn" } else { "btn-primary-pill hero-start-btn" },
-                        onclick: move |_| on_toggle_all.call(()),
-                        if any_running {
-                            IconStop { size: 13 }
-                            span { "Stop All Services" }
-                        } else {
-                            IconPlay { size: 13 }
-                            span { "Start All" }
+                    div { class: "quick-actions-scroll",
+                        button {
+                            r#type: "button",
+                            class: "quick-tile",
+                            onclick: move |_| on_navigate.call(ActiveTab::Database),
+                            span { class: "quick-tile-left",
+                                IconDatabase { size: 14 }
+                                span { "Database" }
+                            }
+                            IconExternalLink { size: 11 }
                         }
-                    }
-
-                    div { class: "quick-actions-grid",
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_terminal.call(()),
-                            IconTerminal { size: 15 }
-                            span { "Terminal" }
+                            span { class: "quick-tile-left",
+                                IconTerminal { size: 14 }
+                                span { "Terminal" }
+                            }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_mysql_cli.call(()),
-                            IconDatabase { size: 15 }
-                            span { "MySQL CLI" }
+                            span { class: "quick-tile-left",
+                                IconTerminal { size: 14 }
+                                span { "MySQL CLI" }
+                            }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_web.call(()),
-                            IconGlobe { size: 15 }
-                            span { "Open Web" }
+                            span { class: "quick-tile-left",
+                                IconGlobe { size: 14 }
+                                span { "Open Web" }
+                            }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| bottom_tab.set(BottomTab::Folders),
-                            IconFolder { size: 15 }
-                            span { "Folders" }
+                            span { class: "quick-tile-left",
+                                IconFolder { size: 14 }
+                                span { "Folders" }
+                            }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_navigate.call(ActiveTab::PortDoctor),
-                            IconActivity { size: 15 }
-                            span {
-                                if conflict_count > 0 {
-                                    "Netstat ({conflict_count})"
-                                } else {
-                                    "Netstat"
+                            span { class: "quick-tile-left",
+                                IconActivity { size: 14 }
+                                span {
+                                    if conflict_count > 0 {
+                                        "Netstat ({conflict_count})"
+                                    } else {
+                                        "Netstat"
+                                    }
                                 }
                             }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_runtimes.call(()),
-                            IconPackage { size: 15 }
-                            span { "Runtimes" }
+                            span { class: "quick-tile-left",
+                                IconPackage { size: 14 }
+                                span { "Runtimes" }
+                            }
+                            IconExternalLink { size: 11 }
                         }
                     }
                 }
