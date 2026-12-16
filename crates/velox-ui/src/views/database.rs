@@ -1107,22 +1107,42 @@ pub fn DatabaseView(
                                         if let Some(rel) = erd_schema.read().as_ref().and_then(|s| s.relations.get(sel_idx).cloned()) {
                                             {
                                                 let rel_drop = rel.clone();
+                                                let rel_promote = rel.clone();
                                                 let c_drop = c_erd_drop_fk.clone();
                                                 let is_visual = rel.constraint_name.starts_with("visual_");
+                                                let is_auto = rel.constraint_name.starts_with("auto_");
                                                 rsx! {
                                                     div { class: "erd-action-bar mt-3",
                                                         div { class: "service-title-line",
-                                                            span { class: "port-chip", "{rel.constraint_name}" }
+                                                            span { class: "port-chip",
+                                                                if is_auto { "Auto-Detected" } else { "{rel.constraint_name}" }
+                                                            }
                                                             span { class: "font-mono text-xs font-semibold",
                                                                 "{rel.from_table}.{rel.from_column} → {rel.to_table}.{rel.to_column}"
                                                             }
                                                         }
                                                         div { class: "row-actions",
+                                                            if is_auto {
+                                                                button {
+                                                                    r#type: "button",
+                                                                    class: "btn-primary-pill btn-sm",
+                                                                    onclick: move |_| {
+                                                                        erd_pending_rel.set(Some(PendingErdRelation {
+                                                                            from_table: rel_promote.from_table.clone(),
+                                                                            from_column: rel_promote.from_column.clone(),
+                                                                            to_table: rel_promote.to_table.clone(),
+                                                                            to_column: rel_promote.to_column.clone(),
+                                                                        }));
+                                                                        erd_selected_rel.set(None);
+                                                                    },
+                                                                    "Jadikan Foreign Key"
+                                                                }
+                                                            }
                                                             button {
                                                                 r#type: "button",
                                                                 class: "btn-danger-pill btn-sm",
                                                                 onclick: move |_| {
-                                                                    if is_visual {
+                                                                    if is_visual || is_auto {
                                                                         if let Some(ref mut s) = *erd_schema.write() {
                                                                             if sel_idx < s.relations.len() {
                                                                                 s.relations.remove(sel_idx);
@@ -1168,7 +1188,7 @@ pub fn DatabaseView(
                                                                         }
                                                                     });
                                                                 },
-                                                                if is_visual { "Hapus Link Visual" } else { "Hapus Foreign Key" }
+                                                                if is_visual || is_auto { "Sembunyikan Garis" } else { "Hapus Foreign Key" }
                                                             }
                                                             button {
                                                                 r#type: "button",
@@ -1283,8 +1303,10 @@ pub fn DatabaseView(
                                                                         {
                                                                             let (x1, y1, c1, c2, x2, y2) = erd_edge_geometry(from_node, to_node, rel);
                                                                             let is_sel = selected_rel_idx == Some(r_idx);
+                                                                            let is_inferred = rel.constraint_name.starts_with("auto_") || rel.constraint_name.starts_with("visual_");
                                                                             let stroke_col = if is_sel { "#22C55E" } else { "#6B7077" };
                                                                             let stroke_w = if is_sel { "2.6" } else { "1.85" };
+                                                                            let edge_cls = if is_inferred { "erd-edge-path-inferred" } else { "erd-edge-path" };
                                                                             rsx! {
                                                                                 g {
                                                                                     key: "rel-{r_idx}",
@@ -1301,7 +1323,7 @@ pub fn DatabaseView(
                                                                                         stroke_width: "12",
                                                                                     }
                                                                                     path {
-                                                                                        class: "erd-edge-path",
+                                                                                        class: "{edge_cls}",
                                                                                         d: "M {x1} {y1} C {c1} {y1}, {c2} {y2}, {x2} {y2}",
                                                                                         fill: "none",
                                                                                         stroke: "{stroke_col}",

@@ -1836,6 +1836,13 @@ button, input, select, textarea {
   transition: stroke 180ms ease, stroke-width 180ms ease;
 }
 
+.erd-edge-path-inferred {
+  stroke-dasharray: 6 4 !important;
+  stroke-dashoffset: 0;
+  animation: veloxViewEnter 360ms ease both;
+  transition: stroke 180ms ease, stroke-width 180ms ease;
+}
+
 .erd-edge-group:hover .erd-edge-path {
   stroke: #22C55E;
   stroke-width: 2.4;
