@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod api_tester;
 pub mod config;
 pub mod desktop_actions;
 pub mod env_sync;
@@ -10,6 +11,7 @@ pub mod net_trust;
 pub mod port_doctor;
 pub mod projects;
 pub mod proxy;
+pub mod route_scanner;
 pub mod runtimes;
 pub mod supervisor;
 pub mod web_server;
