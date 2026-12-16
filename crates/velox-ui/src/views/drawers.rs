@@ -26,7 +26,7 @@ pub fn RuntimeSetupModal(
     let status_note = progress.as_ref().and_then(|p| match &p.phase {
         BootstrapPhase::Complete => {
             let name = match p.kind {
-                RuntimeKind::Php => "PHP 8.3",
+                RuntimeKind::Php => "PHP Portable",
                 RuntimeKind::MariaDb => "MySQL (MariaDB 11.4)",
             };
             Some((false, format!("✓ {name} selesai dipasang dan siap dinyalakan!")))
@@ -90,7 +90,7 @@ pub fn RuntimeSetupModal(
                     div { class: "service-row-nowrap",
                         div { style: "min-width: 0;",
                             div { class: "service-title-line",
-                                span { class: "service-name", "PHP 8.3 (Windows x64)" }
+                                span { class: "service-name", "PHP Portable (Windows x64)" }
                                 if php_installed {
                                     span { class: "badge-green", "✓ Terpasang" }
                                 } else {

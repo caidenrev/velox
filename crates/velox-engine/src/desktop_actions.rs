@@ -166,17 +166,27 @@ pub fn open_local_url(url: &str) -> Result<(), EngineError> {
         ));
     }
     let is_localhost = url.starts_with("http://localhost") || url.starts_with("https://localhost");
+    let host_part = url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next());
     let is_local_test = (url.starts_with("http://") || url.starts_with("https://"))
-        && url
-            .split("://")
-            .nth(1)
-            .and_then(|rest| rest.split('/').next())
+        && host_part
             .and_then(|host| host.split(':').next())
-            .is_some_and(|h| h.ends_with(".test") && h.len() > 5);
+            .is_some_and(|h| !h.contains('@') && h.ends_with(".test") && h.len() > 5);
+    let is_trycloudflare = url.starts_with("https://")
+        && host_part
+            .and_then(|h| h.strip_suffix(".trycloudflare.com"))
+            .is_some_and(|sub| {
+                !sub.is_empty()
+                    && !sub.starts_with('-')
+                    && !sub.ends_with('-')
+                    && sub.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            });
 
-    if !is_localhost && !is_local_test {
+    if !is_localhost && !is_local_test && !is_trycloudflare {
         return Err(EngineError::Runtime(
-            "Hanya URL localhost atau domain lokal *.test yang diizinkan untuk dibuka langsung."
+            "Hanya URL localhost, domain lokal *.test, atau tunnel *.trycloudflare.com yang diizinkan untuk dibuka langsung."
                 .into(),
         ));
     }

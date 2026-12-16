@@ -493,7 +493,9 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
         }
         IpcRequest::OpenDirectory(target) => {
             let www = engine.effective_www_dir();
-            let dir = resolve_directory_target(&engine.paths, &www, target);
+            let mut active_paths = engine.paths.clone();
+            active_paths.bin_php = engine.active_php_dir();
+            let dir = resolve_directory_target(&active_paths, &www, target);
             match open_directory(&dir) {
                 Ok(()) => IpcResponse::Ack,
                 Err(e) => IpcResponse::Error(e.to_string()),
@@ -501,7 +503,9 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
         }
         IpcRequest::OpenTerminal => {
             let www = engine.effective_www_dir();
-            match open_velox_terminal(&engine.paths, &www) {
+            let mut active_paths = engine.paths.clone();
+            active_paths.bin_php = engine.active_php_dir();
+            match open_velox_terminal(&active_paths, &www) {
                 Ok(()) => IpcResponse::Ack,
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
@@ -512,7 +516,9 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 .active_mariadb_port()
                 .or_else(|| engine.settings.read().ok().map(|s| s.mariadb_port))
                 .unwrap_or(3306);
-            match open_mysql_terminal(&engine.paths, &www, maria_port) {
+            let mut active_paths = engine.paths.clone();
+            active_paths.bin_php = engine.active_php_dir();
+            match open_mysql_terminal(&active_paths, &www, maria_port) {
                 Ok(()) => IpcResponse::Ack,
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
@@ -523,7 +529,9 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 .read()
                 .map(|s| s.mariadb_port)
                 .unwrap_or(3306);
-            match open_config_in_editor(&engine.paths, maria_port, target) {
+            let mut active_paths = engine.paths.clone();
+            active_paths.bin_php = engine.active_php_dir();
+            match open_config_in_editor(&active_paths, maria_port, target) {
                 Ok(()) => IpcResponse::Ack,
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
@@ -550,10 +558,13 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
-        IpcRequest::RemoveProject(id) => match engine.remove_project(&id).await {
-            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
-            Err(e) => IpcResponse::Error(e.to_string()),
-        },
+        IpcRequest::RemoveProject(id) => {
+            engine.stop_project_tunnel(&id).await;
+            match engine.remove_project(&id).await {
+                Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
         IpcRequest::WakeProject(id) => match engine.wake_project(&id).await {
             Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
@@ -822,7 +833,11 @@ impl IpcClient {
     }
 
     pub async fn call(&self, request: IpcRequest) -> Result<IpcResponse, EngineError> {
-        tokio::time::timeout(std::time::Duration::from_secs(200), async {
+        let timeout_secs = match &request {
+            IpcRequest::CreateNewProject(_) => 360,
+            _ => 200,
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), async {
             let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await?;
             let env = WireEnvelope {
                 token: self.token.clone(),

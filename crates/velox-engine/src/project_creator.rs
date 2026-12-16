@@ -94,6 +94,21 @@ pub fn default_db_name_for_slug(slug: &str) -> String {
     out
 }
 
+fn escape_php_single_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn scaffold_plain_php(
     dest_dir: &Path,
     slug: &str,
@@ -102,7 +117,7 @@ pub fn scaffold_plain_php(
 ) -> Result<(), EngineError> {
     fs::create_dir_all(dest_dir)?;
 
-    let db_val = db_name.unwrap_or("test");
+    let db_val = escape_php_single_quoted(db_name.unwrap_or("test"));
     let koneksi_php = format!(
         r#"<?php
 $host = '127.0.0.1';
@@ -178,6 +193,17 @@ impl ProjectCreator {
             .map(str::to_string)
             .unwrap_or_else(|| default_db_name_for_slug(&slug));
 
+        if db_name.len() > 64
+            || !db_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(EngineError::Runtime(
+                "Nama database hanya boleh berisi huruf, angka, dan underscore (maks 64 karakter)."
+                    .into(),
+            ));
+        }
+
         log_hub.push(LogEntry::now(
             ServiceId::Velox,
             false,
@@ -195,6 +221,7 @@ impl ProjectCreator {
                     "cmd.exe",
                     &["/C", "composer", "create-project", "laravel/laravel", &slug],
                     "Composer tidak ditemukan di PATH. Install Composer dulu (getcomposer.org) untuk generate Laravel.",
+                    log_hub,
                 )
                 .await?;
             }
@@ -217,6 +244,7 @@ impl ProjectCreator {
                         "--yes",
                     ],
                     "Node.js / npx tidak ditemukan di PATH. Install Node.js LTS dulu untuk generate Next.js.",
+                    log_hub,
                 )
                 .await?;
             }
@@ -227,15 +255,15 @@ impl ProjectCreator {
                     "cmd.exe",
                     &[
                         "/C",
-                        "npm",
-                        "create",
-                        "vite@latest",
+                        "npx",
+                        "--yes",
+                        "create-vite@latest",
                         &slug,
-                        "--",
                         "--template",
                         "react",
                     ],
-                    "Node.js / npm tidak ditemukan di PATH. Install Node.js LTS dulu untuk generate React + Vite.",
+                    "Node.js / npx tidak ditemukan di PATH. Install Node.js LTS dulu untuk generate React + Vite.",
+                    log_hub,
                 )
                 .await?;
             }
@@ -255,6 +283,7 @@ impl ProjectCreator {
         program: &str,
         args: &[&str],
         missing_hint: &str,
+        log_hub: &LogHub,
     ) -> Result<(), EngineError> {
         let mut cmd = Command::new(program);
         cmd.current_dir(cwd)
@@ -280,11 +309,14 @@ impl ProjectCreator {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
             let combined = if !stderr.is_empty() { stderr } else { stdout };
+            if !combined.is_empty() {
+                log_hub.push(LogEntry::now(ServiceId::Velox, true, combined.clone()));
+            }
             if combined.contains("not recognized") || combined.contains("tidak dikenali") {
                 return Err(EngineError::Runtime(missing_hint.into()));
             }
             return Err(EngineError::Runtime(format!(
-                "Gagal membuat project: {}",
+                "Gagal membuat project (cek Live Console Log): {}",
                 combined.lines().last().unwrap_or("unknown error")
             )));
         }
@@ -321,5 +353,11 @@ mod tests {
         let index = fs::read_to_string(dest.join("index.php")).unwrap();
         assert!(index.contains("tugas-web"));
         assert!(index.contains("koneksi.php"));
+
+        // Defensively escapes single quotes & backslashes in db_name
+        let dest2 = tmp.path().join("escape-check");
+        scaffold_plain_php(&dest2, "escape-check", Some("evil'; system('x'); //"), 3306).unwrap();
+        let koneksi2 = fs::read_to_string(dest2.join("koneksi.php")).unwrap();
+        assert!(koneksi2.contains("$db   = 'evil\\'; system(\\'x\\'); //';"));
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -32,6 +32,7 @@ struct ActiveTunnel {
 
 pub struct TunnelManager {
     active: Mutex<HashMap<String, ActiveTunnel>>,
+    download_lock: tokio::sync::Mutex<()>,
 }
 
 impl Default for TunnelManager {
@@ -44,6 +45,7 @@ impl TunnelManager {
     pub fn new() -> Self {
         Self {
             active: Mutex::new(HashMap::new()),
+            download_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -80,9 +82,15 @@ impl TunnelManager {
     }
 
     pub async fn ensure_cloudflared(
+        &self,
         paths: &VeloxPaths,
         log_hub: &LogHub,
     ) -> Result<PathBuf, EngineError> {
+        if let Some(exe) = Self::resolve_cloudflared(paths) {
+            return Ok(exe);
+        }
+
+        let _dl_guard = self.download_lock.lock().await;
         if let Some(exe) = Self::resolve_cloudflared(paths) {
             return Ok(exe);
         }
@@ -91,6 +99,7 @@ impl TunnelManager {
         fs::create_dir_all(&target_dir)?;
         let dest = target_dir.join("cloudflared.exe");
         let tmp = target_dir.join("cloudflared.exe.tmp");
+        let _ = fs::remove_file(&tmp);
 
         log_hub.push(LogEntry::now(
             ServiceId::Proxy,
@@ -98,43 +107,66 @@ impl TunnelManager {
             "Mengunduh cloudflared.exe portable untuk 1-Click Share Tunnel...".into(),
         ));
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(120))
-            .user_agent("Velox-Local-Studio/1.1")
-            .build()
-            .map_err(|e| EngineError::Runtime(format!("Gagal init HTTP client: {e}")))?;
+        let dl_res: Result<PathBuf, EngineError> = async {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(120))
+                .user_agent("Velox-Local-Studio/1.1")
+                .build()
+                .map_err(|e| EngineError::Runtime(format!("Gagal init HTTP client: {e}")))?;
 
-        let mut resp = client
-            .get(CLOUDFLARED_WIN_URL)
-            .send()
-            .await
-            .map_err(|e| EngineError::Runtime(format!("Gagal mengunduh cloudflared: {e}")))?;
+            let mut resp = client
+                .get(CLOUDFLARED_WIN_URL)
+                .send()
+                .await
+                .map_err(|e| EngineError::Runtime(format!("Gagal mengunduh cloudflared: {e}")))?;
 
-        if !resp.status().is_success() {
-            return Err(EngineError::Runtime(format!(
-                "Download cloudflared gagal (HTTP {}).",
-                resp.status()
-            )));
+            if !resp.status().is_success() {
+                return Err(EngineError::Runtime(format!(
+                    "Download cloudflared gagal (HTTP {}).",
+                    resp.status()
+                )));
+            }
+
+            let expected_len = resp.content_length();
+            let mut out = tokio::fs::File::create(&tmp).await?;
+            let mut written: u64 = 0;
+            while let Some(chunk) = resp.chunk().await.map_err(|e| {
+                EngineError::Runtime(format!("Stream download cloudflared gagal: {e}"))
+            })? {
+                out.write_all(&chunk).await?;
+                written += chunk.len() as u64;
+            }
+            out.flush().await?;
+            out.sync_all().await?;
+            drop(out);
+
+            if written == 0 || expected_len.is_some_and(|exp| written != exp) {
+                return Err(EngineError::Runtime(
+                    "Download cloudflared terputus / tidak lengkap.".into(),
+                ));
+            }
+            if dest.exists() {
+                let _ = fs::remove_file(&dest);
+            }
+            fs::rename(&tmp, &dest)?;
+            Ok(dest)
         }
+        .await;
 
-        let mut out = tokio::fs::File::create(&tmp).await?;
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| EngineError::Runtime(format!("Stream download cloudflared gagal: {e}")))?
-        {
-            out.write_all(&chunk).await?;
+        match dl_res {
+            Ok(p) => {
+                log_hub.push(LogEntry::now(
+                    ServiceId::Proxy,
+                    false,
+                    "cloudflared.exe portable siap digunakan.".into(),
+                ));
+                Ok(p)
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                Err(e)
+            }
         }
-        out.flush().await?;
-        drop(out);
-
-        fs::rename(&tmp, &dest)?;
-        log_hub.push(LogEntry::now(
-            ServiceId::Proxy,
-            false,
-            "cloudflared.exe portable siap digunakan.".into(),
-        ));
-        Ok(dest)
     }
 
     pub async fn start_tunnel(
@@ -147,9 +179,9 @@ impl TunnelManager {
     ) -> Result<TunnelInfo, EngineError> {
         self.stop_tunnel(project_id).await;
 
-        let exe = Self::ensure_cloudflared(paths, log_hub).await?;
+        let exe = self.ensure_cloudflared(paths, log_hub).await?;
         let target_url = format!("http://127.0.0.1:{target_port}");
-        let args = build_cloudflared_args(&target_url, host_header);
+        let args = build_cloudflared_args(&target_url, host_header)?;
 
         let mut cmd = Command::new(&exe);
         cmd.kill_on_drop(true)
@@ -168,7 +200,7 @@ impl TunnelManager {
         })?;
         let mut lines = BufReader::new(stderr).lines();
 
-        let found_url = tokio::time::timeout(TUNNEL_STARTUP_TIMEOUT, async {
+        let found_url = match tokio::time::timeout(TUNNEL_STARTUP_TIMEOUT, async {
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some(url) = extract_trycloudflare_url(&line) {
                     return Ok(url);
@@ -180,16 +212,22 @@ impl TunnelManager {
             ))
         })
         .await
-        .map_err(|_| {
-            EngineError::Runtime(
-                "Timeout menunggu URL publik Cloudflare Tunnel (28 detik).".into(),
-            )
-        })?;
+        {
+            Ok(res) => res,
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(EngineError::Runtime(
+                    "Timeout menunggu URL publik Cloudflare Tunnel (28 detik).".into(),
+                ));
+            }
+        };
 
         let public_url = match found_url {
             Ok(u) => u,
             Err(e) => {
                 let _ = child.kill().await;
+                let _ = child.wait().await;
                 return Err(e);
             }
         };
@@ -211,14 +249,27 @@ impl TunnelManager {
             format!("Tunnel publik aktif: {public_url}"),
         ));
 
-        if let Ok(mut guard) = self.active.lock() {
-            guard.insert(
-                project_id.to_string(),
-                ActiveTunnel {
-                    info: info.clone(),
-                    child,
-                },
-            );
+        let store_failed = {
+            match self.active.lock() {
+                Ok(mut guard) => {
+                    guard.insert(
+                        project_id.to_string(),
+                        ActiveTunnel {
+                            info: info.clone(),
+                            child,
+                        },
+                    );
+                    None
+                }
+                Err(_) => Some(child),
+            }
+        };
+        if let Some(mut orphan) = store_failed {
+            let _ = orphan.kill().await;
+            let _ = orphan.wait().await;
+            return Err(EngineError::Runtime(
+                "Gagal menyimpan state tunnel aktif.".into(),
+            ));
         }
         Ok(info)
     }
@@ -249,7 +300,10 @@ impl TunnelManager {
     }
 }
 
-pub fn build_cloudflared_args(target_url: &str, host_header: Option<&str>) -> Vec<String> {
+pub fn build_cloudflared_args(
+    target_url: &str,
+    host_header: Option<&str>,
+) -> Result<Vec<String>, EngineError> {
     let mut args = vec![
         "tunnel".to_string(),
         "--no-autoupdate".to_string(),
@@ -257,32 +311,49 @@ pub fn build_cloudflared_args(target_url: &str, host_header: Option<&str>) -> Ve
         target_url.to_string(),
     ];
     if let Some(host) = host_header.map(str::trim).filter(|h| !h.is_empty()) {
+        if host.starts_with('-')
+            || !host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+        {
+            return Err(EngineError::Runtime(format!(
+                "Host header tunnel tidak valid: {host}"
+            )));
+        }
         args.push("--http-host-header".to_string());
         args.push(host.to_string());
     }
-    args
+    Ok(args)
 }
 
 pub fn extract_trycloudflare_url(line: &str) -> Option<String> {
-    let start = line.find("https://")?;
-    let rest = &line[start..];
-    let end = rest
-        .find(|c: char| c.is_whitespace() || matches!(c, '|' | '"' | '\'' | ')' | ']'))
-        .unwrap_or(rest.len());
-    let cand = &rest[..end];
-    if cand.ends_with(".trycloudflare.com") && cand.len() > "https://.trycloudflare.com".len() {
-        Some(cand.to_string())
-    } else {
-        None
+    const PREFIX: &str = "https://";
+    const SUFFIX: &str = ".trycloudflare.com";
+    for (start, _) in line.match_indices(PREFIX) {
+        let rest = &line[start..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '|' | '"' | '\'' | ')' | ']'))
+            .unwrap_or(rest.len());
+        let cand = rest[..end].trim_end_matches('/');
+        if let Some(sub) = cand
+            .strip_prefix(PREFIX)
+            .and_then(|s| s.strip_suffix(SUFFIX))
+        {
+            if !sub.is_empty()
+                && !sub.starts_with('-')
+                && !sub.ends_with('-')
+                && sub.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                return Some(cand.to_string());
+            }
+        }
     }
+    None
 }
 
 pub fn is_cloudflared_installed(paths: &VeloxPaths) -> bool {
     TunnelManager::resolve_cloudflared(paths).is_some()
 }
-
-#[allow(dead_code)]
-fn _keep_path_import(_: &Path) {}
 
 #[cfg(test)]
 mod tests {
@@ -295,13 +366,19 @@ mod tests {
             extract_trycloudflare_url(banner).as_deref(),
             Some("https://velox-demo-fast.trycloudflare.com")
         );
+        let with_docs = "See https://developers.cloudflare.com then https://my-app-99.trycloudflare.com/";
+        assert_eq!(
+            extract_trycloudflare_url(with_docs).as_deref(),
+            Some("https://my-app-99.trycloudflare.com")
+        );
+        assert_eq!(extract_trycloudflare_url("https://evil.com/x.trycloudflare.com"), None);
         assert_eq!(extract_trycloudflare_url("https://example.com"), None);
         assert_eq!(extract_trycloudflare_url("no url here"), None);
     }
 
     #[test]
     fn builds_cloudflared_args_with_optional_vhost_header() {
-        let args = build_cloudflared_args("http://127.0.0.1:80", Some("kampus.test"));
+        let args = build_cloudflared_args("http://127.0.0.1:80", Some("kampus.test")).unwrap();
         assert_eq!(
             args,
             vec![
@@ -313,5 +390,6 @@ mod tests {
                 "kampus.test",
             ]
         );
+        assert!(build_cloudflared_args("http://127.0.0.1:80", Some("--evil")).is_err());
     }
 }

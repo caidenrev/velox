@@ -581,6 +581,7 @@ impl VeloxEngine {
         ));
 
         if self.is_runtime_installed(RuntimeKind::Php) {
+            let php_dir = self.active_php_dir();
             if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
                 let php_fcgi_port = self
                     .settings
@@ -591,8 +592,14 @@ impl VeloxEngine {
                     .supervisor
                     .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
                     .await;
-                match start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, next_port)
-                    .await
+                match start_php_fastcgi_in(
+                    &self.supervisor,
+                    &self.paths,
+                    &php_dir,
+                    php_fcgi_port,
+                    next_port,
+                )
+                .await
                 {
                     Ok(_pid) => {
                         if let Ok(mut guard) = self.php_fcgi_addr.write() {
@@ -610,9 +617,11 @@ impl VeloxEngine {
                         ));
                     }
                 }
-            } else if let Err(e) =
-                runtimes::ConfigTemplates::ensure_or_patch_php_ini(&self.paths, next_port)
-            {
+            } else if let Err(e) = runtimes::ConfigTemplates::ensure_or_patch_php_ini_for(
+                &self.paths,
+                &php_dir,
+                next_port,
+            ) {
                 self.log_hub.push(LogEntry::now(
                     ServiceId::PhpFastCgi,
                     true,
@@ -733,6 +742,7 @@ impl VeloxEngine {
         ));
 
         if self.is_runtime_installed(RuntimeKind::Php) {
+            let php_dir = self.active_php_dir();
             if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
                 let php_fcgi_port = self
                     .settings
@@ -743,8 +753,14 @@ impl VeloxEngine {
                     .supervisor
                     .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
                     .await;
-                match start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, target_port)
-                    .await
+                match start_php_fastcgi_in(
+                    &self.supervisor,
+                    &self.paths,
+                    &php_dir,
+                    php_fcgi_port,
+                    target_port,
+                )
+                .await
                 {
                     Ok(_pid) => {
                         if let Ok(mut guard) = self.php_fcgi_addr.write() {
@@ -762,9 +778,11 @@ impl VeloxEngine {
                         ));
                     }
                 }
-            } else if let Err(e) =
-                runtimes::ConfigTemplates::ensure_or_patch_php_ini(&self.paths, target_port)
-            {
+            } else if let Err(e) = runtimes::ConfigTemplates::ensure_or_patch_php_ini_for(
+                &self.paths,
+                &php_dir,
+                target_port,
+            ) {
                 self.log_hub.push(LogEntry::now(
                     ServiceId::PhpFastCgi,
                     true,
@@ -866,9 +884,27 @@ impl VeloxEngine {
     }
 
     pub async fn install_php_version(&self, version: &str) -> Result<(), EngineError> {
+        if !runtimes::SUPPORTED_PHP_VERSIONS
+            .iter()
+            .any(|(v, _)| *v == version)
+        {
+            return Err(EngineError::Runtime(format!(
+                "Versi PHP `{version}` tidak didukung (pilih 8.1, 8.2, 8.3, atau 8.4)."
+            )));
+        }
         let _install_guard = self.install_lock.lock().await;
         self.installing_flag.store(true, Ordering::SeqCst);
         let _reset = AtomicFlagReset(&self.installing_flag);
+
+        // Stop active PHP FastCGI if overwriting the active PHP directory so rename never hits Access Denied
+        if self.paths.php_version_dir(version) == self.active_php_dir()
+            && self.supervisor.is_service_active(&ServiceId::PhpFastCgi)
+        {
+            let _ = self
+                .supervisor
+                .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
+                .await;
+        }
 
         self.log_hub.push(LogEntry::now(
             ServiceId::PhpFastCgi,
@@ -888,10 +924,26 @@ impl VeloxEngine {
             false,
             format!("PHP {version} portable berhasil terpasang."),
         ));
-        self.switch_php_version(version).await
+        if let Err(e) = self.switch_php_version(version).await {
+            self.log_hub.push(LogEntry::now(
+                ServiceId::PhpFastCgi,
+                true,
+                format!("PHP {version} terpasang, tetapi gagal mengaktifkan otomatis: {e}"),
+            ));
+            return Err(e);
+        }
+        Ok(())
     }
 
     pub async fn switch_php_version(&self, version: &str) -> Result<(), EngineError> {
+        if !runtimes::SUPPORTED_PHP_VERSIONS
+            .iter()
+            .any(|(v, _)| *v == version)
+        {
+            return Err(EngineError::Runtime(format!(
+                "Versi PHP `{version}` tidak didukung (pilih 8.1, 8.2, 8.3, atau 8.4)."
+            )));
+        }
         let _guard = self.lifecycle_lock.lock().await;
         let target_dir = self.paths.php_version_dir(version);
         if !target_dir.join("php-cgi.exe").is_file() {
@@ -1005,7 +1057,7 @@ impl VeloxEngine {
                 EngineError::Runtime("Project JS ini belum memiliki port internal.".into())
             })?;
             // Ensure JS dev server is awake before tunneling
-            let _ = self.wake_project(project_id).await;
+            self.wake_project(project_id).await?;
             self.tunnels
                 .start_tunnel(&self.paths, project_id, port, None, &self.log_hub)
                 .await
