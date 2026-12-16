@@ -68,6 +68,18 @@ impl VeloxPaths {
         seed_default_www_welcome(&self.www_dir)?;
         Ok(())
     }
+
+    pub fn bin_dir(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
+    pub fn php_version_dir(&self, version: &str) -> PathBuf {
+        let versioned = self.root.join("bin").join("php").join(version);
+        if version == "8.3" && !versioned.join("php-cgi.exe").is_file() {
+            return self.bin_php.clone();
+        }
+        versioned
+    }
 }
 
 pub fn seed_default_www_welcome(www_dir: &Path) -> Result<(), EngineError> {
@@ -143,6 +155,7 @@ pub struct AppSettings {
     pub idle_sleep_minutes: u32,
     pub theme: ThemeMode,
     pub www_dir: Option<PathBuf>,
+    pub active_php_version: String,
 }
 
 impl Default for AppSettings {
@@ -155,6 +168,7 @@ impl Default for AppSettings {
             idle_sleep_minutes: 15,
             theme: ThemeMode::Light,
             www_dir: None,
+            active_php_version: "8.3".to_string(),
         }
     }
 }

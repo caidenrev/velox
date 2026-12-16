@@ -22,6 +22,32 @@ const DEFAULT_PHP_WIN64_ZIP_URL: &str =
 const DEFAULT_MARIADB_WIN64_ZIP_URL: &str =
     "https://archive.mariadb.org/mariadb-11.4.4/winx64-packages/mariadb-11.4.4-winx64.zip";
 
+pub const SUPPORTED_PHP_VERSIONS: &[(&str, &str)] = &[
+    (
+        "8.1",
+        "https://windows.php.net/downloads/releases/latest/php-8.1-nts-Win32-vs16-x64-latest.zip",
+    ),
+    (
+        "8.2",
+        "https://windows.php.net/downloads/releases/latest/php-8.2-nts-Win32-vs16-x64-latest.zip",
+    ),
+    (
+        "8.3",
+        "https://windows.php.net/downloads/releases/latest/php-8.3-nts-Win32-vs16-x64-latest.zip",
+    ),
+    (
+        "8.4",
+        "https://windows.php.net/downloads/releases/latest/php-8.4-nts-Win32-vs17-x64-latest.zip",
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpVersionSlot {
+    pub version: String,
+    pub installed: bool,
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuntimeKind {
@@ -275,6 +301,147 @@ impl RuntimeBootstrapper {
 
         result
     }
+
+    pub fn list_php_versions(paths: &VeloxPaths, active_version: &str) -> Vec<PhpVersionSlot> {
+        SUPPORTED_PHP_VERSIONS
+            .iter()
+            .map(|(ver, _)| {
+                let dir = paths.php_version_dir(ver);
+                PhpVersionSlot {
+                    version: (*ver).to_string(),
+                    installed: dir.join("php-cgi.exe").is_file(),
+                    active: *ver == active_version,
+                }
+            })
+            .collect()
+    }
+
+    pub async fn download_and_install_php_version(
+        paths: &VeloxPaths,
+        version: &str,
+        progress_tx: watch::Sender<Option<DownloadProgress>>,
+    ) -> Result<(), EngineError> {
+        let (_, default_url) = SUPPORTED_PHP_VERSIONS
+            .iter()
+            .find(|(v, _)| *v == version)
+            .ok_or_else(|| {
+                EngineError::Runtime(format!(
+                    "Versi PHP `{version}` tidak didukung (pilih 8.1, 8.2, 8.3, atau 8.4)."
+                ))
+            })?;
+
+        let url = (*default_url).to_string();
+        let target_dir = if version == "8.3" {
+            paths.bin_php.clone()
+        } else {
+            paths.root.join("bin").join("php").join(version)
+        };
+        let slug = format!("php-{version}");
+        let kind = RuntimeKind::Php;
+
+        let bin_base = paths.root.join("bin");
+        fs::create_dir_all(&bin_base)?;
+        let part_path = bin_base.join(format!("{slug}.zip.part"));
+        let zip_path = bin_base.join(format!("{slug}.zip"));
+        let _ = fs::remove_file(&part_path);
+
+        let result: Result<(), EngineError> = async {
+            let client = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|e| EngineError::Runtime(format!("HTTP client init failed: {e}")))?;
+
+            let resp = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| EngineError::Runtime(format!("download failed for {url}: {e}")))?;
+
+            if !resp.status().is_success() {
+                return Err(EngineError::Runtime(format!(
+                    "download returned HTTP {} for {url}",
+                    resp.status()
+                )));
+            }
+
+            let total_bytes = resp.content_length();
+            let _ = progress_tx.send(Some(DownloadProgress {
+                kind,
+                downloaded_bytes: 0,
+                total_bytes,
+                phase: BootstrapPhase::Downloading,
+            }));
+
+            let mut file = tokio::fs::File::create(&part_path).await?;
+            let mut downloaded_bytes: u64 = 0;
+            let mut stream = resp.bytes_stream();
+
+            while let Some(chunk) = stream.next().await {
+                let bytes = chunk.map_err(|e| {
+                    EngineError::Runtime(format!("network stream interrupted: {e}"))
+                })?;
+                file.write_all(&bytes).await?;
+                downloaded_bytes += bytes.len() as u64;
+                let _ = progress_tx.send(Some(DownloadProgress {
+                    kind,
+                    downloaded_bytes,
+                    total_bytes,
+                    phase: BootstrapPhase::Downloading,
+                }));
+            }
+            file.flush().await?;
+            file.sync_all().await?;
+            drop(file);
+
+            if let Some(expected) = total_bytes {
+                if downloaded_bytes != expected {
+                    return Err(EngineError::Runtime(format!(
+                        "incomplete download: got {downloaded_bytes} of {expected} bytes"
+                    )));
+                }
+            }
+
+            let _ = fs::remove_file(&zip_path);
+            fs::rename(&part_path, &zip_path)?;
+
+            let _ = progress_tx.send(Some(DownloadProgress {
+                kind,
+                downloaded_bytes,
+                total_bytes,
+                phase: BootstrapPhase::Extracting,
+            }));
+
+            let zip_for_extract = zip_path.clone();
+            tokio::task::spawn_blocking(move || {
+                Self::install_from_zip_atomic(&zip_for_extract, &target_dir, &["php-cgi.exe"])
+            })
+            .await
+            .map_err(|e| EngineError::Runtime(format!("extract task panicked: {e}")))??;
+
+            let _ = fs::remove_file(&zip_path);
+            let _ = progress_tx.send(Some(DownloadProgress {
+                kind,
+                downloaded_bytes,
+                total_bytes,
+                phase: BootstrapPhase::Complete,
+            }));
+            Ok(())
+        }
+        .await;
+
+        if let Err(ref err) = result {
+            let _ = fs::remove_file(&part_path);
+            let _ = fs::remove_file(&zip_path);
+            let _ = progress_tx.send(Some(DownloadProgress {
+                kind,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                phase: BootstrapPhase::Failed(err.to_string()),
+            }));
+        }
+
+        result
+    }
 }
 
 fn unwrap_single_top_folder(staging_outer: &Path) -> Result<PathBuf, EngineError> {
@@ -388,17 +555,25 @@ impl ConfigTemplates {
         paths: &VeloxPaths,
         mariadb_port: u16,
     ) -> Result<PathBuf, EngineError> {
-        fs::create_dir_all(&paths.bin_php)?;
+        Self::ensure_or_patch_php_ini_for(paths, &paths.bin_php, mariadb_port)
+    }
+
+    pub fn ensure_or_patch_php_ini_for(
+        paths: &VeloxPaths,
+        php_dir: &Path,
+        mariadb_port: u16,
+    ) -> Result<PathBuf, EngineError> {
+        fs::create_dir_all(php_dir)?;
         fs::create_dir_all(&paths.logs_dir)?;
-        let ini_path = paths.bin_php.join("php.ini");
+        let ini_path = php_dir.join("php.ini");
         let port_str = mariadb_port.to_string();
+        let ext_dir = format!("\"{}\"", normalize_ini_path(&php_dir.join("ext")));
+        let err_log = format!(
+            "\"{}\"",
+            normalize_ini_path(&paths.logs_dir.join("php-error.log"))
+        );
         let body = if ini_path.is_file() {
             let existing = fs::read_to_string(&ini_path)?;
-            let ext_dir = format!("\"{}\"", normalize_ini_path(&paths.bin_php.join("ext")));
-            let err_log = format!(
-                "\"{}\"",
-                normalize_ini_path(&paths.logs_dir.join("php-error.log"))
-            );
             let patched = patch_ini_keys(
                 &existing,
                 &[
@@ -409,7 +584,16 @@ impl ConfigTemplates {
             );
             ensure_php_ini_key(&patched, "mysqli.default_port", &port_str)
         } else {
-            Self::render_php_ini(paths, mariadb_port)
+            let mut rendered = Self::render_php_ini(paths, mariadb_port);
+            rendered = patch_ini_keys(
+                &rendered,
+                &[
+                    ("error_log", &err_log, true),
+                    ("extension_dir", &ext_dir, true),
+                    ("mysqli.default_port", &port_str, true),
+                ],
+            );
+            rendered
         };
         write_synced(&ini_path, body.as_bytes())?;
         Ok(ini_path)
@@ -699,14 +883,24 @@ pub async fn start_php_fastcgi(
     port: u16,
     mariadb_port: u16,
 ) -> Result<u32, EngineError> {
-    let php_cgi = paths.bin_php.join("php-cgi.exe");
+    start_php_fastcgi_in(supervisor, paths, &paths.bin_php, port, mariadb_port).await
+}
+
+pub async fn start_php_fastcgi_in(
+    supervisor: &JobSupervisor,
+    paths: &VeloxPaths,
+    php_dir: &Path,
+    port: u16,
+    mariadb_port: u16,
+) -> Result<u32, EngineError> {
+    let php_cgi = php_dir.join("php-cgi.exe");
     if !php_cgi.is_file() {
         return Err(EngineError::Runtime(
             "PHP binary (php-cgi.exe) is not installed yet".into(),
         ));
     }
 
-    let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(paths, mariadb_port)?;
+    let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini_for(paths, php_dir, mariadb_port)?;
 
     let mut cmd = Command::new(php_cgi);
     cmd.env("PHP_FCGI_MAX_REQUESTS", "0")
@@ -718,7 +912,7 @@ pub async fn start_php_fastcgi(
     supervisor.push_log(LogEntry::now(
         ServiceId::PhpFastCgi,
         false,
-        format!("Starting PHP FastCGI on 127.0.0.1:{port}"),
+        format!("Starting PHP FastCGI on 127.0.0.1:{port} ({})", php_dir.display()),
     ));
     supervisor.spawn_managed(ServiceId::PhpFastCgi, cmd).await
 }

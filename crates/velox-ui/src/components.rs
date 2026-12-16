@@ -35,10 +35,28 @@ pub fn FloatingRail(
         "rail-btn"
     };
 
+    let rail_slot: Option<usize> = if runtimes_open {
+        Some(4)
+    } else {
+        match active_tab {
+            ActiveTab::Dashboard => Some(0),
+            ActiveTab::Database => Some(2),
+            ActiveTab::ApiTester => Some(3),
+            _ => None,
+        }
+    };
+    let capsule_y = rail_slot.unwrap_or(0) * 44;
+    let capsule_op = if rail_slot.is_some() { "1" } else { "0" };
+
     rsx! {
         aside {
             aria_label: "Quick rail",
             class: "velox-rail",
+
+            div {
+                class: "rail-active-capsule",
+                style: "transform: translateY({capsule_y}px); opacity: {capsule_op};",
+            }
 
             button {
                 r#type: "button",
@@ -141,40 +159,45 @@ pub fn FloatingRail(
             div { class: "rail-divider" }
 
             button {
+                id: "velox-theme-toggle",
                 r#type: "button",
                 title: "Ganti Tema Light / Dark",
                 aria_label: "Toggle theme",
-                class: "rail-btn",
+                class: "rail-btn rail-theme-btn",
                 onclick: move |_| on_toggle_theme.call(()),
-                if theme == ThemeMode::Light {
-                    svg {
-                        class: "icon-17",
-                        view_box: "0 0 24 24",
-                        fill: "none",
-                        stroke: "currentColor",
-                        stroke_width: "1.9",
-                        stroke_linecap: "round",
-                        stroke_linejoin: "round",
-                        path { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }
-                    }
-                } else {
-                    svg {
-                        class: "icon-17",
-                        view_box: "0 0 24 24",
-                        fill: "none",
-                        stroke: "currentColor",
-                        stroke_width: "1.9",
-                        stroke_linecap: "round",
-                        stroke_linejoin: "round",
-                        circle { cx: "12", cy: "12", r: "4" }
-                        path { d: "M12 2v2" }
-                        path { d: "M12 20v2" }
-                        path { d: "m4.93 4.93 1.41 1.41" }
-                        path { d: "m17.66 17.66 1.41 1.41" }
-                        path { d: "M2 12h2" }
-                        path { d: "M20 12h2" }
-                        path { d: "m6.34 17.66-1.41 1.41" }
-                        path { d: "m19.07 4.93-1.41 1.41" }
+                span {
+                    key: "{theme:?}",
+                    class: "theme-icon-morph",
+                    if theme == ThemeMode::Light {
+                        svg {
+                            class: "icon-17",
+                            view_box: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "1.9",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            path { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }
+                        }
+                    } else {
+                        svg {
+                            class: "icon-17",
+                            view_box: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            stroke_width: "1.9",
+                            stroke_linecap: "round",
+                            stroke_linejoin: "round",
+                            circle { cx: "12", cy: "12", r: "4" }
+                            path { d: "M12 2v2" }
+                            path { d: "M12 20v2" }
+                            path { d: "m4.93 4.93 1.41 1.41" }
+                            path { d: "m17.66 17.66 1.41 1.41" }
+                            path { d: "M2 12h2" }
+                            path { d: "M20 12h2" }
+                            path { d: "m6.34 17.66-1.41 1.41" }
+                            path { d: "m19.07 4.93-1.41 1.41" }
+                        }
                     }
                 }
             }
@@ -199,6 +222,83 @@ pub fn TopHeader(
             "nav-pill"
         }
     };
+
+    // Bind MutationObserver + ResizeObserver + font-load sync so the sliding capsule ALWAYS glides
+    // smoothly whenever Dioxus updates .nav-pill-active, badges, font metrics, or window size.
+    use_effect(move || {
+        let _ = document::eval(
+            r#"
+            (function() {
+                var nav = document.getElementById('velox-top-nav');
+                var cap = document.getElementById('velox-nav-capsule');
+                if (!nav || !cap) return;
+
+                function syncCapsule(instant) {
+                    var n = document.getElementById('velox-top-nav');
+                    var c = document.getElementById('velox-nav-capsule');
+                    if (!n || !c) return;
+                    var active = n.querySelector('.nav-pill-active');
+                    if (!active) {
+                        c.style.opacity = '0';
+                        return;
+                    }
+                    if (instant) {
+                        var prevTrans = c.style.transition;
+                        c.style.transition = 'none';
+                        n.classList.add('nav-capsule-ready');
+                        c.style.width = active.offsetWidth + 'px';
+                        c.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+                        c.style.opacity = '1';
+                        void c.offsetWidth;
+                        c.style.transition = prevTrans || '';
+                    } else {
+                        n.classList.add('nav-capsule-ready');
+                        c.style.width = active.offsetWidth + 'px';
+                        c.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+                        c.style.opacity = '1';
+                    }
+                }
+
+                window.__veloxSyncNavCapsule = syncCapsule;
+                requestAnimationFrame(function() { syncCapsule(true); });
+
+                if (nav.dataset.veloxCapsuleObserved !== '1') {
+                    nav.dataset.veloxCapsuleObserved = '1';
+
+                    var mo = new MutationObserver(function() {
+                        requestAnimationFrame(function() { syncCapsule(false); });
+                    });
+                    mo.observe(nav, {
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ['class'],
+                        childList: true,
+                    });
+
+                    if (window.ResizeObserver) {
+                        var ro = new ResizeObserver(function() {
+                            requestAnimationFrame(function() { syncCapsule(false); });
+                        });
+                        ro.observe(nav);
+                    }
+
+                    if (document.fonts && document.fonts.ready) {
+                        document.fonts.ready.then(function() {
+                            requestAnimationFrame(function() { syncCapsule(true); });
+                        });
+                    }
+                }
+
+                if (!window.__veloxNavResizeBound) {
+                    window.__veloxNavResizeBound = true;
+                    window.addEventListener('resize', function() {
+                        if (window.__veloxSyncNavCapsule) window.__veloxSyncNavCapsule(false);
+                    });
+                }
+            })();
+            "#,
+        );
+    });
 
     rsx! {
         header { class: "velox-header",
@@ -250,8 +350,10 @@ pub fn TopHeader(
             }
 
             nav {
+                id: "velox-top-nav",
                 aria_label: "Primary navigation",
                 class: "top-pill-nav",
+                div { id: "velox-nav-capsule", class: "nav-active-capsule" }
                 button {
                     r#type: "button",
                     class: "{tab_cls(ActiveTab::Dashboard)}",

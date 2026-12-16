@@ -1,5 +1,11 @@
+use std::collections::HashMap;
+
 use dioxus::prelude::*;
-use velox_engine::projects::{ProjectRecord, ProjectRunState};
+use velox_engine::{
+    project_creator::{CreateProjectRequest, ProjectTemplate},
+    projects::{ProjectRecord, ProjectRunState},
+    tunnel::TunnelInfo,
+};
 
 use crate::icons::{
     IconExternalLink, IconFolder, IconGlobe, IconPlay, IconRefresh, IconSliders, IconStop,
@@ -23,9 +29,13 @@ pub struct AddProjectPayload {
 #[component]
 pub fn ProjectsView(
     projects: Vec<(ProjectRecord, ProjectRunState)>,
+    active_tunnels: HashMap<String, TunnelInfo>,
     www_dir_display: String,
     hosts_synced: bool,
     on_add_project: EventHandler<AddProjectPayload>,
+    on_create_project: EventHandler<CreateProjectRequest>,
+    on_start_tunnel: EventHandler<String>,
+    on_stop_tunnel: EventHandler<String>,
     on_scan_www: EventHandler<()>,
     on_remove_project: EventHandler<String>,
     on_wake_project: EventHandler<String>,
@@ -38,6 +48,10 @@ pub fn ProjectsView(
 ) -> Element {
     let mut filter = use_signal(|| StackFilter::All);
     let mut add_open = use_signal(|| false);
+    let mut create_open = use_signal(|| false);
+    let mut new_proj_name = use_signal(String::new);
+    let mut new_proj_tpl = use_signal(|| ProjectTemplate::PlainPhp);
+    let mut new_proj_create_db = use_signal(|| true);
     let mut path_input = use_signal(|| www_dir_display.clone());
     let mut domain_input = use_signal(String::new);
     let mut db_input = use_signal(String::new);
@@ -92,9 +106,101 @@ pub fn ProjectsView(
                     }
                     button {
                         r#type: "button",
-                        class: "btn-primary-pill",
+                        class: "btn-outline-pill",
                         onclick: move |_| add_open.set(true),
-                        span { "+ Add Project" }
+                        span { "Daftar Folder" }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-primary-pill",
+                        onclick: move |_| {
+                            let next = !*create_open.read();
+                            create_open.set(next);
+                        },
+                        span { "+ Create New Project" }
+                    }
+                }
+            }
+
+            // 1-Click Project Generator Card (Inline Full-Width — Laravel / Next.js / React Vite / PHP)
+            if *create_open.read() {
+                section { class: "bento-card mt-4",
+                    div { class: "card-head",
+                        h2 { class: "card-title", "Create New Project (1-Click Generator)" }
+                        button {
+                            r#type: "button",
+                            class: "btn-outline-pill btn-sm",
+                            onclick: move |_| create_open.set(false),
+                            "Tutup"
+                        }
+                    }
+
+                    div { class: "snippet-strip mt-3",
+                        for tpl in [
+                            ProjectTemplate::PlainPhp,
+                            ProjectTemplate::Laravel,
+                            ProjectTemplate::NextJs,
+                            ProjectTemplate::ReactVite,
+                        ] {
+                            button {
+                                key: "{tpl.label()}",
+                                r#type: "button",
+                                class: if *new_proj_tpl.read() == tpl { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                onclick: move |_| new_proj_tpl.set(tpl),
+                                "{tpl.label()}"
+                            }
+                        }
+                    }
+
+                    div { class: "two-col-grid mt-3",
+                        div { class: "form-field",
+                            label { class: "form-label", "Nama Project (otomatis jadi folder & domain .test)" }
+                            input {
+                                class: "velox-input",
+                                placeholder: "sistem-kampus",
+                                value: "{new_proj_name}",
+                                oninput: move |e| new_proj_name.set(e.value()),
+                            }
+                        }
+                        div { class: "form-field",
+                            label { class: "form-label", "Lokasi Folder" }
+                            input {
+                                class: "velox-input",
+                                value: "{www_dir_display}",
+                                disabled: true,
+                            }
+                        }
+                    }
+
+                    label { class: "checkbox-row",
+                        input {
+                            r#type: "checkbox",
+                            checked: *new_proj_create_db.read(),
+                            onchange: move |e| new_proj_create_db.set(e.checked()),
+                        }
+                        span { "Otomatis buat database MySQL & sinkronkan .env / koneksi.php" }
+                    }
+
+                    div { class: "row-actions mt-4",
+                        button {
+                            r#type: "button",
+                            class: "btn-primary-pill",
+                            disabled: new_proj_name.read().trim().is_empty(),
+                            onclick: move |_| {
+                                let name = new_proj_name.read().trim().to_string();
+                                let template = *new_proj_tpl.read();
+                                let create_database = *new_proj_create_db.read();
+                                on_create_project.call(CreateProjectRequest {
+                                    name,
+                                    template,
+                                    create_database,
+                                    db_name: None,
+                                });
+                                new_proj_name.set(String::new());
+                                create_open.set(false);
+                            },
+                            "Generate Project"
+                        }
                     }
                 }
             }
@@ -142,17 +248,25 @@ pub fn ProjectsView(
                         }
                     } else {
                         for (proj, state) in awake_col {
-                            ProjectCard {
-                                key: "{proj.id}",
-                                project: proj,
-                                state,
-                                on_open_url,
-                                on_open_api,
-                                on_sync_env,
-                                on_wake_project,
-                                on_sleep_project,
-                                on_stop_project,
-                                on_remove_project,
+                            {
+                                let tunnel = active_tunnels.get(&proj.id).cloned();
+                                rsx! {
+                                    ProjectCard {
+                                        key: "{proj.id}",
+                                        project: proj,
+                                        state,
+                                        tunnel,
+                                        on_open_url,
+                                        on_open_api,
+                                        on_start_tunnel,
+                                        on_stop_tunnel,
+                                        on_sync_env,
+                                        on_wake_project,
+                                        on_sleep_project,
+                                        on_stop_project,
+                                        on_remove_project,
+                                    }
+                                }
                             }
                         }
                     }
@@ -173,17 +287,25 @@ pub fn ProjectsView(
                         }
                     } else {
                         for (proj, state) in sleeping_col {
-                            ProjectCard {
-                                key: "{proj.id}",
-                                project: proj,
-                                state,
-                                on_open_url,
-                                on_open_api,
-                                on_sync_env,
-                                on_wake_project,
-                                on_sleep_project,
-                                on_stop_project,
-                                on_remove_project,
+                            {
+                                let tunnel = active_tunnels.get(&proj.id).cloned();
+                                rsx! {
+                                    ProjectCard {
+                                        key: "{proj.id}",
+                                        project: proj,
+                                        state,
+                                        tunnel,
+                                        on_open_url,
+                                        on_open_api,
+                                        on_start_tunnel,
+                                        on_stop_tunnel,
+                                        on_sync_env,
+                                        on_wake_project,
+                                        on_sleep_project,
+                                        on_stop_project,
+                                        on_remove_project,
+                                    }
+                                }
                             }
                         }
                     }
@@ -204,17 +326,25 @@ pub fn ProjectsView(
                         }
                     } else {
                         for (proj, state) in stopped_col {
-                            ProjectCard {
-                                key: "{proj.id}",
-                                project: proj,
-                                state,
-                                on_open_url,
-                                on_open_api,
-                                on_sync_env,
-                                on_wake_project,
-                                on_sleep_project,
-                                on_stop_project,
-                                on_remove_project,
+                            {
+                                let tunnel = active_tunnels.get(&proj.id).cloned();
+                                rsx! {
+                                    ProjectCard {
+                                        key: "{proj.id}",
+                                        project: proj,
+                                        state,
+                                        tunnel,
+                                        on_open_url,
+                                        on_open_api,
+                                        on_start_tunnel,
+                                        on_stop_tunnel,
+                                        on_sync_env,
+                                        on_wake_project,
+                                        on_sleep_project,
+                                        on_stop_project,
+                                        on_remove_project,
+                                    }
+                                }
                             }
                         }
                     }
@@ -315,8 +445,11 @@ pub fn ProjectsView(
 fn ProjectCard(
     project: ProjectRecord,
     state: ProjectRunState,
+    tunnel: Option<TunnelInfo>,
     on_open_url: EventHandler<String>,
     on_open_api: EventHandler<String>,
+    on_start_tunnel: EventHandler<String>,
+    on_stop_tunnel: EventHandler<String>,
     on_sync_env: EventHandler<String>,
     on_wake_project: EventHandler<String>,
     on_sleep_project: EventHandler<String>,
@@ -326,6 +459,8 @@ fn ProjectCard(
     let url = format!("https://{}", project.domain);
     let url_open = url.clone();
     let id_api = project.id.clone();
+    let id_tunnel_start = project.id.clone();
+    let id_tunnel_stop = project.id.clone();
     let id_env = project.id.clone();
     let id_wake = project.id.clone();
     let id_sleep = project.id.clone();
@@ -362,6 +497,20 @@ fn ProjectCard(
                     IconFolder { size: 12 }
                     span { "{project.root_path.display()}" }
                 }
+                if let Some(ref tun) = tunnel {
+                    {
+                        let pub_url = tun.public_url.clone();
+                        rsx! {
+                            button {
+                                r#type: "button",
+                                class: "badge-green mt-3",
+                                style: "border:none;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;",
+                                onclick: move |_| on_open_url.call(pub_url.clone()),
+                                "Share Live: {tun.public_url}"
+                            }
+                        }
+                    }
+                }
                 if let ProjectRunState::Failed(ref err) = state {
                     div { class: "badge-red mt-3", "{err}" }
                 }
@@ -379,6 +528,22 @@ fn ProjectCard(
                     class: "btn-outline-pill btn-sm",
                     onclick: move |_| on_open_api.call(id_api.clone()),
                     "API"
+                }
+                if tunnel.is_some() {
+                    button {
+                        r#type: "button",
+                        class: "btn-danger-pill btn-sm",
+                        onclick: move |_| on_stop_tunnel.call(id_tunnel_stop.clone()),
+                        "Stop Share"
+                    }
+                } else {
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| on_start_tunnel.call(id_tunnel_start.clone()),
+                        IconGlobe { size: 12 }
+                        span { "Share URL" }
+                    }
                 }
                 button {
                     r#type: "button",

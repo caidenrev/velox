@@ -81,14 +81,164 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let any_running = running_services > 0;
     let conflict_count = snap.ports.iter().filter(|p| p.conflict).count();
 
+    // Initialize subtle Web Audio tactile click & theme-morph sounds once per WebView session.
+    use_effect(move || {
+        let _ = document::eval(
+            r#"
+            (function() {
+                if (window.__veloxAudioInit) return;
+                window.__veloxAudioInit = true;
+
+                var audioCtx = null;
+                function getCtx() {
+                    if (!audioCtx) {
+                        var AC = window.AudioContext || window.webkitAudioContext;
+                        if (!AC) return null;
+                        audioCtx = new AC();
+                    }
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume().catch(function() {});
+                    }
+                    return audioCtx;
+                }
+
+                function playTone(fStart, fEnd, durSec, peakGain, type, filterHz) {
+                    try {
+                        var ctx = getCtx();
+                        if (!ctx) return;
+                        var now = ctx.currentTime;
+                        var osc = ctx.createOscillator();
+                        var gain = ctx.createGain();
+                        var filter = ctx.createBiquadFilter();
+
+                        osc.type = type || 'sine';
+                        osc.frequency.setValueAtTime(fStart, now);
+                        osc.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd), now + durSec);
+
+                        filter.type = 'lowpass';
+                        filter.frequency.setValueAtTime(filterHz || 1900, now);
+
+                        gain.gain.setValueAtTime(0.0001, now);
+                        gain.gain.linearRampToValueAtTime(peakGain, now + 0.003);
+                        gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
+
+                        osc.connect(filter);
+                        filter.connect(gain);
+                        gain.connect(ctx.destination);
+
+                        osc.start(now);
+                        osc.stop(now + durSec + 0.01);
+                    } catch (e) {}
+                }
+
+                window.__veloxAudio = {
+                    playClick: function() {
+                        playTone(760, 260, 0.032, 0.42, 'triangle', 3200);
+                    },
+                    playNav: function() {
+                        playTone(580, 300, 0.045, 0.48, 'sine', 2800);
+                    },
+                    playThemeMorph: function(toDark) {
+                        if (toDark) {
+                            playTone(540, 330, 0.16, 0.44, 'sine', 2400);
+                            setTimeout(function() { playTone(330, 245, 0.14, 0.30, 'sine', 1800); }, 45);
+                        } else {
+                            playTone(380, 580, 0.15, 0.44, 'sine', 3000);
+                            setTimeout(function() { playTone(580, 760, 0.14, 0.30, 'sine', 3200); }, 45);
+                        }
+                    }
+                };
+
+                document.addEventListener('pointerdown', function(ev) {
+                    if (ev.button !== 0) return;
+                    var el = ev.target && ev.target.closest
+                        ? ev.target.closest('button, .nav-pill, .rail-btn, .seg-btn, .quick-tile, .db-list-btn, .api-route-item, .brand-mark-wrap, a')
+                        : null;
+                    if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+                    if (el.id === 'velox-theme-toggle') return;
+                    if (el.classList.contains('nav-pill') || el.classList.contains('rail-btn') || el.classList.contains('seg-btn')) {
+                        window.__veloxAudio.playNav();
+                    } else {
+                        window.__veloxAudio.playClick();
+                    }
+                }, true);
+            })();
+            "#,
+        );
+    });
+
     let client_theme = client.clone();
     let on_toggle_theme = move |_| {
         let next = match snapshot.read().settings.theme {
             ThemeMode::Light => ThemeMode::Dark,
             ThemeMode::Dark => ThemeMode::Light,
         };
+        let to_dark = matches!(next, ThemeMode::Dark);
         let c = client_theme.clone();
+
         spawn(async move {
+            let script = format!(
+                r#"
+                (function() {{
+                    var toDark = {to_dark};
+                    if (window.__veloxAudio) window.__veloxAudio.playThemeMorph(toDark);
+
+                    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    if (!document.startViewTransition || reduced) {{
+                        dioxus.send("ready");
+                        return;
+                    }}
+
+                    var btn = document.getElementById('velox-theme-toggle');
+                    var rect = btn ? btn.getBoundingClientRect() : null;
+                    var x = rect ? (rect.left + rect.width / 2) : 44;
+                    var y = rect ? (rect.top + rect.height / 2) : (window.innerHeight / 2);
+                    var endR = Math.hypot(
+                        Math.max(x, window.innerWidth - x),
+                        Math.max(y, window.innerHeight - y)
+                    );
+
+                    var transition = document.startViewTransition(function() {{
+                        return new Promise(function(resolve) {{
+                            window.__veloxResolveTheme = resolve;
+                            dioxus.send("ready");
+                            setTimeout(resolve, 260);
+                        }});
+                    }});
+
+                    transition.ready.then(function() {{
+                        document.documentElement.animate(
+                            {{
+                                clipPath: [
+                                    'circle(0px at ' + x + 'px ' + y + 'px)',
+                                    'circle(' + endR + 'px at ' + x + 'px ' + y + 'px)'
+                                ]
+                            }},
+                            {{
+                                duration: 520,
+                                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                                pseudoElement: '::view-transition-new(root)'
+                            }}
+                        );
+                    }}).catch(function() {{}});
+                }})();
+                "#
+            );
+
+            let mut eval = document::eval(&script);
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(220),
+                eval.recv::<String>(),
+            )
+            .await;
+
+            // Apply theme optimistically while Chromium holds the OLD snapshot for the morph
+            snapshot.write().settings.theme = next;
+            tokio::time::sleep(std::time::Duration::from_millis(24)).await;
+            let _ = document::eval(
+                "if (window.__veloxResolveTheme) { window.__veloxResolveTheme(); window.__veloxResolveTheme = null; }",
+            );
+
             if let Ok(IpcResponse::Snapshot(s)) = c.call(IpcRequest::SetTheme(next)).await {
                 snapshot.set(s);
             }
@@ -557,6 +707,95 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_create_proj = client.clone();
+    let trigger_create_project = move |req: velox_engine::project_creator::CreateProjectRequest| {
+        let c = client_create_proj.clone();
+        status_banner.set(Some(format!(
+            "Sedang membuat project `{}` ({})...",
+            req.name,
+            req.template.label()
+        )));
+        spawn(async move {
+            match c.call(IpcRequest::CreateNewProject(req)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(
+                        "Project baru berhasil dibuat & otomatis terdaftar di Velox!".into(),
+                    ));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_start_tun = client.clone();
+    let trigger_start_tunnel = move |id: String| {
+        let c = client_start_tun.clone();
+        status_banner.set(Some(
+            "Membuka Cloudflare Quick Tunnel (mengunduh cloudflared otomatis bila belum ada)..."
+                .into(),
+        ));
+        spawn(async move {
+            match c.call(IpcRequest::StartProjectTunnel(id)).await {
+                Ok(IpcResponse::TunnelStarted(info)) => {
+                    status_banner.set(Some(format!(
+                        "Share URL aktif: {} (siap dibuka di HP / dikirim ke dosen!)",
+                        info.public_url
+                    )));
+                    if let Ok(s) = c.get_snapshot().await {
+                        snapshot.set(s);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_stop_tun = client.clone();
+    let trigger_stop_tunnel = move |id: String| {
+        let c = client_stop_tun.clone();
+        spawn(async move {
+            match c.call(IpcRequest::StopProjectTunnel(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some("Share Tunnel berhasil dihentikan.".into()));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_inst_php_ver = client.clone();
+    let trigger_install_php_ver = move |ver: String| {
+        let c = client_inst_php_ver.clone();
+        spawn(async move {
+            match c.call(IpcRequest::InstallPhpVersion(ver.clone())).await {
+                Ok(_) => status_banner.set(Some(format!("Mengunduh PHP {ver} portable..."))),
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_sw_php_ver = client.clone();
+    let trigger_switch_php_ver = move |ver: String| {
+        let c = client_sw_php_ver.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SwitchPhpVersion(ver.clone())).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Versi PHP aktif berhasil diganti ke PHP {ver}."
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
     let client_net_setup = client.clone();
     let trigger_net_setup = move |_| {
         allow_foreground_handoff();
@@ -680,9 +919,13 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     ActiveTab::Projects => rsx! {
                         ProjectsView {
                             projects: snap.projects.clone(),
+                            active_tunnels: snap.active_tunnels.clone(),
                             www_dir_display: snap.www_dir.display().to_string(),
                             hosts_synced: snap.hosts_synced,
                             on_add_project: trigger_add_project,
+                            on_create_project: trigger_create_project,
+                            on_start_tunnel: trigger_start_tunnel,
+                            on_stop_tunnel: trigger_stop_tunnel,
                             on_scan_www: trigger_scan_www,
                             on_remove_project: trigger_remove_project,
                             on_wake_project: trigger_wake_project,
@@ -732,8 +975,11 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                 RuntimeSetupModal {
                     php_installed: snap.php_installed,
                     mariadb_installed: snap.mariadb_installed,
+                    php_versions: snap.php_versions.clone(),
                     progress: snap.download_progress.clone(),
                     on_install: trigger_install,
+                    on_install_php_version: trigger_install_php_ver,
+                    on_switch_php_version: trigger_switch_php_ver,
                     on_install_all: Some(EventHandler::new(trigger_install_all)),
                     on_close: move |_| runtimes_open.set(false),
                 }
@@ -792,6 +1038,8 @@ mod tests {
             },
             projects: Vec::new(),
             hosts_synced: true,
+            php_versions: Vec::new(),
+            active_tunnels: std::collections::HashMap::new(),
         }
     }
 
@@ -836,6 +1084,7 @@ mod tests {
                 RuntimeSetupModal {
                     php_installed: false,
                     mariadb_installed: false,
+                    php_versions: Vec::new(),
                     progress: Some(DownloadProgress {
                         kind: RuntimeKind::MariaDb,
                         downloaded_bytes: 1024,
@@ -843,6 +1092,8 @@ mod tests {
                         phase: BootstrapPhase::Downloading,
                     }),
                     on_install: move |_| {},
+                    on_install_php_version: move |_| {},
+                    on_switch_php_version: move |_| {},
                     on_install_all: None,
                     on_close: move |_| {},
                 }
@@ -985,9 +1236,13 @@ mod tests {
             rsx! {
                 ProjectsView {
                     projects,
+                    active_tunnels: std::collections::HashMap::new(),
                     www_dir_display: "C:\\velox\\www".to_string(),
                     hosts_synced: false,
                     on_add_project: move |_| {},
+                    on_create_project: move |_| {},
+                    on_start_tunnel: move |_| {},
+                    on_stop_tunnel: move |_| {},
                     on_scan_www: move |_| {},
                     on_remove_project: move |_| {},
                     on_wake_project: move |_| {},
@@ -1012,6 +1267,8 @@ mod tests {
         assert!(html.contains("Trust HTTPS &amp; Sync hosts"));
         assert!(html.contains(":4100"));
         assert!(html.contains("FastCGI"));
+        assert!(html.contains("+ Create New Project"));
+        assert!(html.contains("Share URL"));
         for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
             assert!(
                 !html.contains(forbidden),

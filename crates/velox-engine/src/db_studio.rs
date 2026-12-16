@@ -875,12 +875,102 @@ impl DbStudio {
     }
 }
 
+/// Infers implicit foreign-key relationships from common naming conventions
+/// (`<table_name>_id`, `id_<table_name>`, or shared non-generic PK names)
+/// when explicit `FOREIGN KEY` constraints are absent (e.g., MyISAM or PHP/college schemas).
+pub fn infer_implicit_erd_relations(
+    raw_tables: &mut [(String, Vec<ErdColumn>)],
+    relations: &mut Vec<ErdRelation>,
+) {
+    // Index candidate target tables by lowercase name -> (actual_name, primary_key_col)
+    let mut table_pks: Vec<(String, String, String)> = Vec::new();
+    for (tname, cols) in raw_tables.iter() {
+        if let Some(pk) = cols
+            .iter()
+            .find(|c| c.is_pk)
+            .or_else(|| cols.iter().find(|c| c.name.eq_ignore_ascii_case("id")))
+        {
+            table_pks.push((tname.to_ascii_lowercase(), tname.clone(), pk.name.clone()));
+        }
+    }
+
+    let mut existing: HashSet<(String, String)> = relations
+        .iter()
+        .map(|r| (r.from_table.clone(), r.from_column.clone()))
+        .collect();
+
+    let match_target = |stem: &str, from_lower: &str| -> Option<(String, String)> {
+        if stem.is_empty() {
+            return None;
+        }
+        let stem_l = stem.to_ascii_lowercase();
+        for (tl, actual_name, pk_col) in &table_pks {
+            if tl == from_lower {
+                continue;
+            }
+            if tl == &stem_l
+                || tl == &format!("{stem_l}s")
+                || tl == &format!("{stem_l}es")
+                || tl == &format!("tbl_{stem_l}")
+                || tl == &format!("tb_{stem_l}")
+                || tl.strip_prefix("tbl_").is_some_and(|s| s == stem_l)
+                || tl.strip_prefix("tb_").is_some_and(|s| s == stem_l)
+            {
+                return Some((actual_name.clone(), pk_col.clone()));
+            }
+        }
+        None
+    };
+
+    for (from_table, cols) in raw_tables.iter_mut() {
+        let from_lower = from_table.to_ascii_lowercase();
+        for col in cols.iter_mut() {
+            if col.is_pk || existing.contains(&(from_table.clone(), col.name.clone())) {
+                continue;
+            }
+            let col_lower = col.name.to_ascii_lowercase();
+
+            // 1. `<target>_id` (e.g., `daftar_ulang_id` -> `daftar_ulang.id`, `user_id` -> `users.id`)
+            let inferred = if let Some(stem) = col_lower.strip_suffix("_id") {
+                match_target(stem, &from_lower)
+            // 2. `id_<target>` (e.g., `id_mahasiswa` -> `mahasiswa.id`)
+            } else if let Some(stem) = col_lower.strip_prefix("id_") {
+                match_target(stem, &from_lower)
+            // 3. Exact match to another table's non-generic PK (e.g., `nim`, `kode_barang`)
+            } else if col_lower != "id" {
+                table_pks
+                    .iter()
+                    .find(|(tl, _, pk_col)| {
+                        tl != &from_lower && pk_col.eq_ignore_ascii_case(&col.name)
+                    })
+                    .map(|(_, actual, pk_col)| (actual.clone(), pk_col.clone()))
+            } else {
+                None
+            };
+
+            if let Some((to_table, to_column)) = inferred {
+                col.is_fk = true;
+                existing.insert((from_table.clone(), col.name.clone()));
+                relations.push(ErdRelation {
+                    constraint_name: format!("auto_{}_{}", from_table, col.name),
+                    from_table: from_table.clone(),
+                    from_column: col.name.clone(),
+                    to_table,
+                    to_column,
+                });
+            }
+        }
+    }
+}
+
 /// Computes a clean, non-overlapping grid layout for an auto-generated ERD canvas.
 pub fn layout_erd_schema(
     database: &str,
-    raw_tables: Vec<(String, Vec<ErdColumn>)>,
-    relations: Vec<ErdRelation>,
+    mut raw_tables: Vec<(String, Vec<ErdColumn>)>,
+    mut relations: Vec<ErdRelation>,
 ) -> ErdSchema {
+    infer_implicit_erd_relations(&mut raw_tables, &mut relations);
+
     const CARD_W: f32 = 248.0;
     const HEADER_H: f32 = 38.0;
     const ROW_H: f32 = 24.0;
@@ -1408,5 +1498,51 @@ mod tests {
         let svg = render_erd_to_standalone_svg(&schema);
         assert!(svg.contains("PK/FK id"));
         assert_eq!(escape_xml("a'b<\x07c"), "a&apos;b&lt;c");
+    }
+
+    #[test]
+    fn erd_auto_infers_relations_from_table_id_and_id_table_conventions() {
+        let schema = layout_erd_schema(
+            "kampus_db",
+            vec![
+                (
+                    "daftar_ulang".into(),
+                    vec![ErdColumn {
+                        name: "id".into(),
+                        data_type: "int(11)".into(),
+                        is_pk: true,
+                        is_fk: false,
+                        nullable: false,
+                    }],
+                ),
+                (
+                    "pengurusan".into(),
+                    vec![
+                        ErdColumn {
+                            name: "id".into(),
+                            data_type: "int(11)".into(),
+                            is_pk: true,
+                            is_fk: false,
+                            nullable: false,
+                        },
+                        ErdColumn {
+                            name: "daftar_ulang_id".into(),
+                            data_type: "int(11)".into(),
+                            is_pk: false,
+                            is_fk: false,
+                            nullable: false,
+                        },
+                    ],
+                ),
+            ],
+            vec![],
+        );
+
+        assert_eq!(schema.relations.len(), 1);
+        assert_eq!(schema.relations[0].from_table, "pengurusan");
+        assert_eq!(schema.relations[0].from_column, "daftar_ulang_id");
+        assert_eq!(schema.relations[0].to_table, "daftar_ulang");
+        assert_eq!(schema.relations[0].to_column, "id");
+        assert!(schema.tables[1].columns[1].is_fk);
     }
 }

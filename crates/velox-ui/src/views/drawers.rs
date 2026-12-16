@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use velox_engine::runtimes::{BootstrapPhase, DownloadProgress, RuntimeKind};
+use velox_engine::runtimes::{BootstrapPhase, DownloadProgress, PhpVersionSlot, RuntimeKind};
 
 use crate::icons::IconDownload;
 use crate::views::dashboard::compute_progress_percent;
@@ -8,8 +8,11 @@ use crate::views::dashboard::compute_progress_percent;
 pub fn RuntimeSetupModal(
     php_installed: bool,
     mariadb_installed: bool,
+    php_versions: Vec<PhpVersionSlot>,
     progress: Option<DownloadProgress>,
     on_install: EventHandler<RuntimeKind>,
+    on_install_php_version: EventHandler<String>,
+    on_switch_php_version: EventHandler<String>,
     on_install_all: Option<EventHandler<()>>,
     on_close: EventHandler<()>,
 ) -> Element {
@@ -23,7 +26,7 @@ pub fn RuntimeSetupModal(
     let status_note = progress.as_ref().and_then(|p| match &p.phase {
         BootstrapPhase::Complete => {
             let name = match p.kind {
-                RuntimeKind::Php => "PHP 8.3",
+                RuntimeKind::Php => "PHP Portable",
                 RuntimeKind::MariaDb => "MySQL (MariaDB 11.4)",
             };
             Some((false, format!("✓ {name} selesai dipasang dan siap dinyalakan!")))
@@ -87,7 +90,7 @@ pub fn RuntimeSetupModal(
                     div { class: "service-row-nowrap",
                         div { style: "min-width: 0;",
                             div { class: "service-title-line",
-                                span { class: "service-name", "PHP 8.3 (Windows x64)" }
+                                span { class: "service-name", "PHP Portable (Windows x64)" }
                                 if php_installed {
                                     span { class: "badge-green", "✓ Terpasang" }
                                 } else {
@@ -109,6 +112,51 @@ pub fn RuntimeSetupModal(
                                 "Pasang Ulang"
                             } else {
                                 "Download & Install"
+                            }
+                        }
+                    }
+
+                    if !php_versions.is_empty() {
+                        div { class: "service-row-card",
+                            div { style: "width: 100%;",
+                                div { class: "form-label", "Multi-PHP Version Switcher (1-Klik)" }
+                                div { class: "snippet-strip mt-2",
+                                    for slot in php_versions {
+                                        {
+                                            let ver_click = slot.version.clone();
+                                            let is_inst = slot.installed;
+                                            let is_act = slot.active;
+                                            let cls = if is_act {
+                                                "btn-primary-pill btn-sm"
+                                            } else {
+                                                "btn-outline-pill btn-sm"
+                                            };
+                                            let label = if is_act {
+                                                format!("PHP {} · Aktif", slot.version)
+                                            } else if is_inst {
+                                                format!("Switch PHP {}", slot.version)
+                                            } else {
+                                                format!("Install PHP {}", slot.version)
+                                            };
+                                            rsx! {
+                                                button {
+                                                    key: "php-{slot.version}",
+                                                    r#type: "button",
+                                                    class: "{cls}",
+                                                    disabled: install_busy || is_act,
+                                                    onclick: move |_| {
+                                                        if is_inst {
+                                                            on_switch_php_version.call(ver_click.clone());
+                                                        } else {
+                                                            on_install_php_version.call(ver_click.clone());
+                                                        }
+                                                    },
+                                                    "{label}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

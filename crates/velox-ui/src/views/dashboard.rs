@@ -275,6 +275,7 @@ pub fn DashboardView(
                             }
                         }
                         svg {
+                            class: "spark-bars",
                             width: "58",
                             height: "46",
                             view_box: "0 0 58 46",
@@ -367,6 +368,7 @@ pub fn DashboardView(
                             }
                         }
                         svg {
+                            class: "spark-bars",
                             width: "76",
                             height: "44",
                             view_box: "0 0 76 44",
@@ -443,7 +445,7 @@ pub fn DashboardView(
                                                     span { class: "module-name", "Web Server" }
                                                     span { class: "module-sub",
                                                         if snapshot.php_installed {
-                                                            "HTTP + PHP 8.3 · localhost"
+                                                            "HTTP + PHP {snapshot.settings.active_php_version} · localhost"
                                                         } else {
                                                             "HTTP Static · Install PHP untuk .php"
                                                         }
