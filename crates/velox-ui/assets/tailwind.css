@@ -519,8 +519,10 @@ html, body {
 .quick-actions-scroll {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 206px;
+  gap: 7px;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 286px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -532,12 +534,12 @@ html, body {
   gap: 8px;
   width: 100%;
   flex-shrink: 0;
-  padding: 8px 11px;
+  padding: 10px 12px;
   border-radius: 11px;
   border: 1px solid rgba(0, 0, 0, 0.06);
   background-color: #F7F8F6;
   color: #141517;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   text-align: left;
