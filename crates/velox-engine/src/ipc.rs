@@ -74,6 +74,9 @@ pub enum IpcRequest {
     KillPortPid(u32),
     ShiftMariaDbPort,
     ShiftHttpPort,
+    SetMariaDbPort(u16),
+    SetHttpPort(u16),
+    ResetDefaultPorts,
     InstallRuntime(RuntimeKind),
     InstallAllRuntimes,
     OpenWebBrowser,
@@ -415,6 +418,18 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
         },
         IpcRequest::ShiftHttpPort => match engine.shift_http_port().await {
             Ok(port) => IpcResponse::PortShifted(port),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::SetMariaDbPort(port) => match engine.set_mariadb_port(port).await {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::SetHttpPort(port) => match engine.set_http_port(port).await {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ResetDefaultPorts => match engine.reset_default_ports().await {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
         IpcRequest::InstallRuntime(kind) => {

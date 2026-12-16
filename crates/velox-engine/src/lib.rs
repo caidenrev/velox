@@ -654,6 +654,193 @@ impl VeloxEngine {
         Ok(next_port)
     }
 
+    pub async fn set_mariadb_port(&self, target_port: u16) -> Result<u16, EngineError> {
+        let _guard = self.lifecycle_lock.lock().await;
+        self.set_mariadb_port_unlocked(target_port).await
+    }
+
+    async fn set_mariadb_port_unlocked(&self, target_port: u16) -> Result<u16, EngineError> {
+        if target_port == 0 {
+            return Err(EngineError::Runtime(
+                "Port MySQL harus antara 1 sampai 65535.".into(),
+            ));
+        }
+
+        let current_port = self
+            .settings
+            .read()
+            .map(|g| g.mariadb_port)
+            .unwrap_or(3306);
+        let was_running = self.supervisor.is_service_active(&ServiceId::MariaDb);
+
+        if target_port != current_port {
+            let managed = self.supervisor.managed_pids();
+            if let Ok(statuses) =
+                PortDoctor::scan_watched_ports(&[(target_port, "MySQL / MariaDB")], &managed)
+            {
+                if let Some(st) = statuses.first() {
+                    if st.conflict {
+                        let who = st
+                            .owner
+                            .as_ref()
+                            .map(|o| format!("{} (PID {})", o.process_name, o.pid))
+                            .unwrap_or_else(|| "proses lain".into());
+                        return Err(EngineError::Runtime(format!(
+                            "Port :{target_port} sedang dipakai oleh {who}. Hentikan proses itu dulu (Kill PID) sebelum pindah ke :{target_port}."
+                        )));
+                    }
+                }
+            }
+        }
+
+        if was_running {
+            let old_port = self.effective_mariadb_shutdown_port();
+            self.mariadb
+                .shutdown_graceful(&self.supervisor, &self.paths, old_port)
+                .await?;
+            if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                *active_port = None;
+            }
+        }
+
+        {
+            let mut s = self
+                .settings
+                .write()
+                .map_err(|_| EngineError::Runtime("Gagal membaca pengaturan".into()))?;
+            s.mariadb_port = target_port;
+            ConfigStore::save_atomic(&self.paths.config_dir, &s)?;
+        }
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::MariaDb,
+            false,
+            format!("Port MySQL diatur ke :{target_port}"),
+        ));
+
+        if self.is_runtime_installed(RuntimeKind::Php) {
+            if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
+                let php_fcgi_port = self
+                    .settings
+                    .read()
+                    .map(|g| g.php_fcgi_port)
+                    .unwrap_or(9000);
+                let _ = self
+                    .supervisor
+                    .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
+                    .await;
+                match start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, target_port)
+                    .await
+                {
+                    Ok(_pid) => {
+                        if let Ok(mut guard) = self.php_fcgi_addr.write() {
+                            *guard = Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)));
+                        }
+                    }
+                    Err(e) => {
+                        if let Ok(mut guard) = self.php_fcgi_addr.write() {
+                            *guard = None;
+                        }
+                        self.log_hub.push(LogEntry::now(
+                            ServiceId::PhpFastCgi,
+                            true,
+                            format!("Gagal restart PHP FastCGI setelah ubah port MySQL: {e}"),
+                        ));
+                    }
+                }
+            } else if let Err(e) =
+                runtimes::ConfigTemplates::ensure_or_patch_php_ini(&self.paths, target_port)
+            {
+                self.log_hub.push(LogEntry::now(
+                    ServiceId::PhpFastCgi,
+                    true,
+                    format!("Gagal memperbarui mysqli.default_port di php.ini: {e}"),
+                ));
+            }
+        }
+
+        if was_running {
+            self.mariadb
+                .start(&self.supervisor, &self.paths, target_port)
+                .await?;
+            if let Ok(mut active_port) = self.active_mariadb_port.write() {
+                *active_port = Some(target_port);
+            }
+        }
+
+        Ok(target_port)
+    }
+
+    pub async fn set_http_port(&self, target_port: u16) -> Result<u16, EngineError> {
+        let _guard = self.lifecycle_lock.lock().await;
+        self.set_http_port_unlocked(target_port).await
+    }
+
+    async fn set_http_port_unlocked(&self, target_port: u16) -> Result<u16, EngineError> {
+        if target_port == 0 {
+            return Err(EngineError::Runtime(
+                "Port Web Server harus antara 1 sampai 65535.".into(),
+            ));
+        }
+
+        let current_port = self.settings.read().map(|g| g.http_port).unwrap_or(80);
+        let was_running = self.is_web_running();
+
+        if target_port != current_port {
+            let mut managed = self.supervisor.managed_pids();
+            if was_running {
+                managed.insert(std::process::id());
+            }
+            if let Ok(statuses) =
+                PortDoctor::scan_watched_ports(&[(target_port, "Web Server (HTTP)")], &managed)
+            {
+                if let Some(st) = statuses.first() {
+                    if st.conflict {
+                        let who = st
+                            .owner
+                            .as_ref()
+                            .map(|o| format!("{} (PID {})", o.process_name, o.pid))
+                            .unwrap_or_else(|| "proses lain".into());
+                        return Err(EngineError::Runtime(format!(
+                            "Port :{target_port} sedang dipakai oleh {who}. Hentikan proses itu dulu sebelum pindah ke :{target_port}."
+                        )));
+                    }
+                }
+            }
+        }
+
+        if was_running {
+            let _ = self.stop_web_unlocked().await;
+        }
+
+        {
+            let mut s = self
+                .settings
+                .write()
+                .map_err(|_| EngineError::Runtime("Gagal membaca pengaturan".into()))?;
+            s.http_port = target_port;
+            ConfigStore::save_atomic(&self.paths.config_dir, &s)?;
+        }
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::Proxy,
+            false,
+            format!("Port Web Server diatur ke :{target_port}"),
+        ));
+
+        if was_running {
+            self.start_web_unlocked().await?;
+        }
+        Ok(target_port)
+    }
+
+    pub async fn reset_default_ports(&self) -> Result<(u16, u16), EngineError> {
+        let _guard = self.lifecycle_lock.lock().await;
+        let http = self.set_http_port_unlocked(80).await?;
+        let db = self.set_mariadb_port_unlocked(3306).await?;
+        Ok((http, db))
+    }
+
     fn effective_mariadb_shutdown_port(&self) -> u16 {
         self.active_mariadb_port().unwrap_or_else(|| {
             self.settings

@@ -329,6 +329,60 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_set_http = client.clone();
+    let trigger_set_http_port = move |port: u16| {
+        let c = client_set_http.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SetHttpPort(port)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Port Web Server berhasil diatur ke :{}",
+                        s.settings.http_port
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_set_maria = client.clone();
+    let trigger_set_maria_port = move |port: u16| {
+        let c = client_set_maria.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SetMariaDbPort(port)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Port MySQL berhasil diatur ke :{} (php.ini ikut tersinkron).",
+                        s.settings.mariadb_port
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_reset_ports = client.clone();
+    let trigger_reset_ports = move |_| {
+        let c = client_reset_ports.clone();
+        spawn(async move {
+            match c.call(IpcRequest::ResetDefaultPorts).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Port berhasil di-reset ke default (Web :{}, MySQL :{}).",
+                        s.settings.http_port, s.settings.mariadb_port
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
     let client_shift_http = client.clone();
     let trigger_shift_http = move |_| {
         let c = client_shift_http.clone();
@@ -617,6 +671,9 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             on_kill_pid: trigger_kill,
                             on_shift_http: trigger_shift_http,
                             on_shift_mariadb: trigger_shift_maria,
+                            on_set_http_port: trigger_set_http_port,
+                            on_set_mariadb_port: trigger_set_maria_port,
+                            on_reset_ports: trigger_reset_ports,
                         }
                     },
                     ActiveTab::Projects => rsx! {
@@ -825,6 +882,9 @@ mod tests {
                     on_kill_pid: move |_| {},
                     on_shift_http: move |_| {},
                     on_shift_mariadb: move |_| {},
+                    on_set_http_port: move |_| {},
+                    on_set_mariadb_port: move |_| {},
+                    on_reset_ports: move |_| {},
                 }
             }
         }
@@ -834,6 +894,7 @@ mod tests {
         let html = dioxus_ssr::render(&vdom);
         assert!(html.contains("Kill PID 4567"));
         assert!(html.contains(">Shift Port<"));
+        assert!(html.contains("Reset ke Default (80 &amp; 3306)"));
     }
 
     #[test]
@@ -863,6 +924,9 @@ mod tests {
                     on_kill_pid: move |_| {},
                     on_shift_http: move |_| {},
                     on_shift_mariadb: move |_| {},
+                    on_set_http_port: move |_| {},
+                    on_set_mariadb_port: move |_| {},
+                    on_reset_ports: move |_| {},
                 }
             }
         }
