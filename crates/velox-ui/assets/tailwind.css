@@ -1042,3 +1042,129 @@ html, body {
 .velox-shell[data-theme="dark"] .dir-tile-sub {
   color: rgba(255, 255, 255, 0.48);
 }
+
+/* Monochrome Bento 3-Column Projects Kanban Board (ui-sample.html View 3) */
+.kanban-grid-3 {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .kanban-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kanban-column {
+  border-radius: 20px;
+  padding: 14px;
+  background-color: #E9EBEA;
+  border: 1px solid rgba(0, 0, 0, 0.04);
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.velox-shell[data-theme="dark"] .kanban-column {
+  background-color: #18191C;
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.kanban-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+}
+
+.kanban-col-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.project-card {
+  border-radius: 16px;
+  padding: 15px 16px;
+  background-color: #FFFFFF;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.025);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.velox-shell[data-theme="dark"] .project-card {
+  background-color: #202226;
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+
+.project-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.project-domain-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #141517;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  word-break: break-all;
+}
+
+.project-domain-link:hover {
+  text-decoration: underline;
+}
+
+.velox-shell[data-theme="dark"] .project-domain-link {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.project-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.velox-shell[data-theme="dark"] .project-card-actions {
+  border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.form-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.checkbox-row {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
