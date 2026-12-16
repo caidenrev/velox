@@ -10,11 +10,13 @@ pub mod ipc;
 pub mod log_hub;
 pub mod net_trust;
 pub mod port_doctor;
+pub mod project_creator;
 pub mod projects;
 pub mod proxy;
 pub mod route_scanner;
 pub mod runtimes;
 pub mod supervisor;
+pub mod tunnel;
 pub mod web_server;
 
 use std::net::SocketAddr;
@@ -31,15 +33,18 @@ use error::EngineError;
 use log_hub::{LogEntry, LogHub, ServiceId};
 use net_trust::{CertManager, HostsFileEditor};
 use port_doctor::{PortDoctor, PortStatus};
+use project_creator::{CreateProjectRequest, ProjectCreator};
 use projects::{ProjectRecord, ProjectRunState, ProjectStore, StackDetector};
 use proxy::SleepWakeController;
 use route_scanner::{DiscoveredRoute, RouteScanner};
 use runtimes::{
-    start_php_fastcgi, DownloadProgress, MariaDbManager, RuntimeBootstrapper, RuntimeKind,
+    start_php_fastcgi, start_php_fastcgi_in, DownloadProgress, MariaDbManager, PhpVersionSlot,
+    RuntimeBootstrapper, RuntimeKind,
 };
 use supervisor::{JobSupervisor, ServiceState};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{watch, Mutex};
+use tunnel::{TunnelInfo, TunnelManager};
 use web_server::{LocalWebServer, ProxyRouterContext, WebServerHandle};
 
 pub struct VeloxEngine {
@@ -53,6 +58,7 @@ pub struct VeloxEngine {
     pub projects: Arc<RwLock<Vec<ProjectRecord>>>,
     pub sleep_wake: Arc<SleepWakeController>,
     pub traffic: Arc<HttpTrafficTracker>,
+    pub tunnels: TunnelManager,
     pub bootstrap_progress_tx: watch::Sender<Option<DownloadProgress>>,
     pub bootstrap_progress_rx: watch::Receiver<Option<DownloadProgress>>,
     lifecycle_lock: Mutex<()>,
@@ -112,6 +118,7 @@ impl VeloxEngine {
             projects: Arc::new(RwLock::new(loaded_projects)),
             sleep_wake: Arc::new(SleepWakeController::new()),
             traffic: Arc::new(HttpTrafficTracker::new()),
+            tunnels: TunnelManager::new(),
             bootstrap_progress_tx,
             bootstrap_progress_rx,
             lifecycle_lock: Mutex::new(()),
@@ -200,7 +207,7 @@ impl VeloxEngine {
 
     pub fn is_runtime_installed(&self, kind: RuntimeKind) -> bool {
         match kind {
-            RuntimeKind::Php => self.paths.bin_php.join("php-cgi.exe").is_file(),
+            RuntimeKind::Php => self.active_php_dir().join("php-cgi.exe").is_file(),
             RuntimeKind::MariaDb => MariaDbManager::resolve_binary(
                 &self.paths.bin_mariadb,
                 &["mariadbd.exe", "mysqld.exe"],
@@ -376,6 +383,7 @@ impl VeloxEngine {
 
     pub async fn stop_all_services(&self) -> Result<(), EngineError> {
         let _guard = self.lifecycle_lock.lock().await;
+        self.tunnels.stop_all().await;
         let _ = self.stop_web_unlocked().await;
         let js_projects: Vec<ProjectRecord> = self
             .projects
@@ -449,9 +457,15 @@ impl VeloxEngine {
 
         if self.is_runtime_installed(RuntimeKind::Php) {
             if !self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
-                if let Err(e) =
-                    start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, mariadb_port)
-                        .await
+                let php_dir = self.active_php_dir();
+                if let Err(e) = start_php_fastcgi_in(
+                    &self.supervisor,
+                    &self.paths,
+                    &php_dir,
+                    php_fcgi_port,
+                    mariadb_port,
+                )
+                .await
                 {
                     handle.stop().await;
                     return Err(e);
@@ -832,6 +846,200 @@ impl VeloxEngine {
             self.start_web_unlocked().await?;
         }
         Ok(target_port)
+    }
+
+    pub fn active_php_version(&self) -> String {
+        self.settings
+            .read()
+            .map(|g| g.active_php_version.clone())
+            .unwrap_or_else(|_| "8.3".to_string())
+    }
+
+    pub fn active_php_dir(&self) -> PathBuf {
+        let ver = self.active_php_version();
+        self.paths.php_version_dir(&ver)
+    }
+
+    pub fn php_versions(&self) -> Vec<PhpVersionSlot> {
+        let active = self.active_php_version();
+        RuntimeBootstrapper::list_php_versions(&self.paths, &active)
+    }
+
+    pub async fn install_php_version(&self, version: &str) -> Result<(), EngineError> {
+        let _install_guard = self.install_lock.lock().await;
+        self.installing_flag.store(true, Ordering::SeqCst);
+        let _reset = AtomicFlagReset(&self.installing_flag);
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::PhpFastCgi,
+            false,
+            format!("Mengunduh & memasang PHP {version} portable..."),
+        ));
+
+        RuntimeBootstrapper::download_and_install_php_version(
+            &self.paths,
+            version,
+            self.bootstrap_progress_tx.clone(),
+        )
+        .await?;
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::PhpFastCgi,
+            false,
+            format!("PHP {version} portable berhasil terpasang."),
+        ));
+        self.switch_php_version(version).await
+    }
+
+    pub async fn switch_php_version(&self, version: &str) -> Result<(), EngineError> {
+        let _guard = self.lifecycle_lock.lock().await;
+        let target_dir = self.paths.php_version_dir(version);
+        if !target_dir.join("php-cgi.exe").is_file() {
+            return Err(EngineError::Runtime(format!(
+                "PHP {version} belum terpasang. Klik tombol Install PHP {version} dulu."
+            )));
+        }
+
+        let (php_fcgi_port, mariadb_port) = {
+            let mut s = self
+                .settings
+                .write()
+                .map_err(|_| EngineError::Runtime("Gagal membaca pengaturan".into()))?;
+            s.active_php_version = version.to_string();
+            ConfigStore::save_atomic(&self.paths.config_dir, &s)?;
+            (s.php_fcgi_port, s.mariadb_port)
+        };
+
+        let was_active = self.supervisor.is_service_active(&ServiceId::PhpFastCgi);
+        let web_running = self.is_web_running();
+        if was_active {
+            let _ = self
+                .supervisor
+                .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
+                .await;
+        }
+
+        if was_active || web_running {
+            match start_php_fastcgi_in(
+                &self.supervisor,
+                &self.paths,
+                &target_dir,
+                php_fcgi_port,
+                mariadb_port,
+            )
+            .await
+            {
+                Ok(_pid) => {
+                    if let Ok(mut slot) = self.php_fcgi_addr.write() {
+                        *slot = Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)));
+                    }
+                }
+                Err(e) => {
+                    if let Ok(mut slot) = self.php_fcgi_addr.write() {
+                        *slot = None;
+                    }
+                    return Err(e);
+                }
+            }
+        } else {
+            let _ = runtimes::ConfigTemplates::ensure_or_patch_php_ini_for(
+                &self.paths,
+                &target_dir,
+                mariadb_port,
+            );
+        }
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::PhpFastCgi,
+            false,
+            format!("Versi PHP aktif diganti ke PHP {version}."),
+        ));
+        Ok(())
+    }
+
+    pub async fn create_new_project(
+        &self,
+        req: CreateProjectRequest,
+    ) -> Result<ProjectRecord, EngineError> {
+        let www_dir = self.effective_www_dir();
+        let php_dir = self.active_php_dir();
+        let db_port = self.effective_db_port();
+
+        let (slug, dest) =
+            ProjectCreator::create_project(&www_dir, &php_dir, db_port, &req, &self.log_hub).await?;
+
+        let db_name = req
+            .db_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| project_creator::default_db_name_for_slug(&slug));
+
+        if req.create_database && self.supervisor.is_service_active(&ServiceId::MariaDb) {
+            if let Err(e) = db_studio::DbStudio::create_database(&self.paths, db_port, &db_name).await {
+                self.log_hub.push(LogEntry::now(
+                    ServiceId::MariaDb,
+                    true,
+                    format!("Catatan: gagal auto-create DB `{db_name}`: {e}"),
+                ));
+            }
+        }
+
+        let domain = format!("{slug}.test");
+        let rec = self.add_project(dest, Some(domain), Some(db_name), true)?;
+        let _ = self.refresh_analytics();
+        Ok(rec)
+    }
+
+    pub async fn start_project_tunnel(&self, project_id: &str) -> Result<TunnelInfo, EngineError> {
+        let rec = self
+            .projects
+            .read()
+            .ok()
+            .and_then(|list| list.iter().find(|p| p.id == project_id).cloned())
+            .ok_or_else(|| EngineError::Runtime("Project tidak ditemukan.".into()))?;
+
+        if rec.stack.is_js_runtime() {
+            let port = rec.internal_port.ok_or_else(|| {
+                EngineError::Runtime("Project JS ini belum memiliki port internal.".into())
+            })?;
+            // Ensure JS dev server is awake before tunneling
+            let _ = self.wake_project(project_id).await;
+            self.tunnels
+                .start_tunnel(&self.paths, project_id, port, None, &self.log_hub)
+                .await
+        } else {
+            if !self.is_web_running() {
+                return Err(EngineError::Runtime(
+                    "Nyalakan Web Server dulu di Control Panel sebelum klik Share Tunnel.".into(),
+                ));
+            }
+            let http_port = self.web_bound_port().unwrap_or_else(|| {
+                self.settings
+                    .read()
+                    .map(|g| g.http_port)
+                    .unwrap_or(80)
+            });
+            self.tunnels
+                .start_tunnel(
+                    &self.paths,
+                    project_id,
+                    http_port,
+                    Some(&rec.domain),
+                    &self.log_hub,
+                )
+                .await
+        }
+    }
+
+    pub async fn stop_project_tunnel(&self, project_id: &str) {
+        self.tunnels.stop_tunnel(project_id).await;
+        self.log_hub.push(LogEntry::now(
+            ServiceId::Proxy,
+            false,
+            format!("Tunnel publik untuk project `{project_id}` dihentikan."),
+        ));
     }
 
     pub async fn reset_default_ports(&self) -> Result<(u16, u16), EngineError> {

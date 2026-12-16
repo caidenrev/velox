@@ -443,7 +443,7 @@ pub fn DashboardView(
                                                     span { class: "module-name", "Web Server" }
                                                     span { class: "module-sub",
                                                         if snapshot.php_installed {
-                                                            "HTTP + PHP 8.3 · localhost"
+                                                            "HTTP + PHP {snapshot.settings.active_php_version} · localhost"
                                                         } else {
                                                             "HTTP Static · Install PHP untuk .php"
                                                         }

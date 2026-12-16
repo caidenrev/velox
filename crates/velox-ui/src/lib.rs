@@ -557,6 +557,95 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_create_proj = client.clone();
+    let trigger_create_project = move |req: velox_engine::project_creator::CreateProjectRequest| {
+        let c = client_create_proj.clone();
+        status_banner.set(Some(format!(
+            "Sedang membuat project `{}` ({})...",
+            req.name,
+            req.template.label()
+        )));
+        spawn(async move {
+            match c.call(IpcRequest::CreateNewProject(req)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(
+                        "Project baru berhasil dibuat & otomatis terdaftar di Velox!".into(),
+                    ));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_start_tun = client.clone();
+    let trigger_start_tunnel = move |id: String| {
+        let c = client_start_tun.clone();
+        status_banner.set(Some(
+            "Membuka Cloudflare Quick Tunnel (mengunduh cloudflared otomatis bila belum ada)..."
+                .into(),
+        ));
+        spawn(async move {
+            match c.call(IpcRequest::StartProjectTunnel(id)).await {
+                Ok(IpcResponse::TunnelStarted(info)) => {
+                    status_banner.set(Some(format!(
+                        "Share URL aktif: {} (siap dibuka di HP / dikirim ke dosen!)",
+                        info.public_url
+                    )));
+                    if let Ok(s) = c.get_snapshot().await {
+                        snapshot.set(s);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_stop_tun = client.clone();
+    let trigger_stop_tunnel = move |id: String| {
+        let c = client_stop_tun.clone();
+        spawn(async move {
+            match c.call(IpcRequest::StopProjectTunnel(id)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some("Share Tunnel berhasil dihentikan.".into()));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_inst_php_ver = client.clone();
+    let trigger_install_php_ver = move |ver: String| {
+        let c = client_inst_php_ver.clone();
+        spawn(async move {
+            match c.call(IpcRequest::InstallPhpVersion(ver.clone())).await {
+                Ok(_) => status_banner.set(Some(format!("Mengunduh PHP {ver} portable..."))),
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_sw_php_ver = client.clone();
+    let trigger_switch_php_ver = move |ver: String| {
+        let c = client_sw_php_ver.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SwitchPhpVersion(ver.clone())).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Versi PHP aktif berhasil diganti ke PHP {ver}."
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
     let client_net_setup = client.clone();
     let trigger_net_setup = move |_| {
         allow_foreground_handoff();
@@ -680,9 +769,13 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     ActiveTab::Projects => rsx! {
                         ProjectsView {
                             projects: snap.projects.clone(),
+                            active_tunnels: snap.active_tunnels.clone(),
                             www_dir_display: snap.www_dir.display().to_string(),
                             hosts_synced: snap.hosts_synced,
                             on_add_project: trigger_add_project,
+                            on_create_project: trigger_create_project,
+                            on_start_tunnel: trigger_start_tunnel,
+                            on_stop_tunnel: trigger_stop_tunnel,
                             on_scan_www: trigger_scan_www,
                             on_remove_project: trigger_remove_project,
                             on_wake_project: trigger_wake_project,
@@ -732,8 +825,11 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                 RuntimeSetupModal {
                     php_installed: snap.php_installed,
                     mariadb_installed: snap.mariadb_installed,
+                    php_versions: snap.php_versions.clone(),
                     progress: snap.download_progress.clone(),
                     on_install: trigger_install,
+                    on_install_php_version: trigger_install_php_ver,
+                    on_switch_php_version: trigger_switch_php_ver,
                     on_install_all: Some(EventHandler::new(trigger_install_all)),
                     on_close: move |_| runtimes_open.set(false),
                 }
@@ -792,6 +888,8 @@ mod tests {
             },
             projects: Vec::new(),
             hosts_synced: true,
+            php_versions: Vec::new(),
+            active_tunnels: std::collections::HashMap::new(),
         }
     }
 
@@ -836,6 +934,7 @@ mod tests {
                 RuntimeSetupModal {
                     php_installed: false,
                     mariadb_installed: false,
+                    php_versions: Vec::new(),
                     progress: Some(DownloadProgress {
                         kind: RuntimeKind::MariaDb,
                         downloaded_bytes: 1024,
@@ -843,6 +942,8 @@ mod tests {
                         phase: BootstrapPhase::Downloading,
                     }),
                     on_install: move |_| {},
+                    on_install_php_version: move |_| {},
+                    on_switch_php_version: move |_| {},
                     on_install_all: None,
                     on_close: move |_| {},
                 }
@@ -985,9 +1086,13 @@ mod tests {
             rsx! {
                 ProjectsView {
                     projects,
+                    active_tunnels: std::collections::HashMap::new(),
                     www_dir_display: "C:\\velox\\www".to_string(),
                     hosts_synced: false,
                     on_add_project: move |_| {},
+                    on_create_project: move |_| {},
+                    on_start_tunnel: move |_| {},
+                    on_stop_tunnel: move |_| {},
                     on_scan_www: move |_| {},
                     on_remove_project: move |_| {},
                     on_wake_project: move |_| {},
@@ -1012,6 +1117,8 @@ mod tests {
         assert!(html.contains("Trust HTTPS &amp; Sync hosts"));
         assert!(html.contains(":4100"));
         assert!(html.contains("FastCGI"));
+        assert!(html.contains("+ Create New Project"));
+        assert!(html.contains("Share URL"));
         for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
             assert!(
                 !html.contains(forbidden),

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,10 +24,12 @@ use crate::error::EngineError;
 use crate::log_hub::{LogEntry, ServiceId};
 use crate::net_trust::HostsFileEditor;
 use crate::port_doctor::{PortDoctor, PortStatus};
+use crate::project_creator::CreateProjectRequest;
 use crate::projects::{ProjectRecord, ProjectRunState};
 use crate::route_scanner::DiscoveredRoute;
-use crate::runtimes::{DownloadProgress, RuntimeKind};
+use crate::runtimes::{DownloadProgress, PhpVersionSlot, RuntimeKind};
 use crate::supervisor::ServiceState;
+use crate::tunnel::TunnelInfo;
 use crate::VeloxEngine;
 
 const MAX_IPC_REQUEST_BYTES: u64 = 2 * 1024 * 1024;
@@ -59,6 +62,8 @@ pub struct EngineSnapshot {
     pub http_traffic: HttpTrafficStats,
     pub projects: Vec<(ProjectRecord, ProjectRunState)>,
     pub hosts_synced: bool,
+    pub php_versions: Vec<PhpVersionSlot>,
+    pub active_tunnels: HashMap<String, TunnelInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,6 +171,11 @@ pub enum IpcRequest {
         database: String,
         dest_path: PathBuf,
     },
+    CreateNewProject(CreateProjectRequest),
+    StartProjectTunnel(String),
+    StopProjectTunnel(String),
+    InstallPhpVersion(String),
+    SwitchPhpVersion(String),
     RecentLogs(Option<ServiceId>),
 }
 
@@ -184,6 +194,7 @@ pub enum IpcResponse {
     SqlOutcome(RawSqlOutcome),
     ErdSchema(ErdSchema),
     ExportedPath(PathBuf),
+    TunnelStarted(TunnelInfo),
     Ack,
     Error(String),
 }
@@ -312,6 +323,8 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         http_traffic,
         projects,
         hosts_synced,
+        php_versions: engine.php_versions(),
+        active_tunnels: engine.tunnels.active_tunnels(),
     }
 }
 
@@ -340,6 +353,8 @@ async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
             http_traffic: HttpTrafficStats::default(),
             projects: Vec::new(),
             hosts_synced: true,
+            php_versions: Vec::new(),
+            active_tunnels: HashMap::new(),
         })
 }
 
@@ -748,6 +763,34 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
         }
+        IpcRequest::CreateNewProject(req) => match engine.create_new_project(req).await {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::StartProjectTunnel(id) => match engine.start_project_tunnel(&id).await {
+            Ok(info) => IpcResponse::TunnelStarted(info),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::StopProjectTunnel(id) => {
+            engine.stop_project_tunnel(&id).await;
+            IpcResponse::Snapshot(capture_snapshot_async(engine).await)
+        }
+        IpcRequest::InstallPhpVersion(ver) => {
+            if engine.is_install_in_progress() {
+                return IpcResponse::Error(
+                    "Proses instalasi runtime lain sedang berjalan, tunggu sebentar...".into(),
+                );
+            }
+            let eng = engine.clone();
+            tokio::spawn(async move {
+                let _ = eng.install_php_version(&ver).await;
+            });
+            IpcResponse::Ack
+        }
+        IpcRequest::SwitchPhpVersion(ver) => match engine.switch_php_version(&ver).await {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
         IpcRequest::RecentLogs(filter) => {
             IpcResponse::Logs(engine.log_hub.recent(filter.as_ref()))
         }
