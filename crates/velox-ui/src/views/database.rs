@@ -20,6 +20,9 @@ enum DbWorkspaceTab {
     SqlEditor,
     ErdDiagram,
     Structure,
+    CreateDatabase,
+    CreateTable,
+    ImportExport,
 }
 
 #[component]
@@ -49,17 +52,15 @@ pub fn DatabaseView(
     let mut erd_schema = use_signal(|| None::<ErdSchema>);
     let mut erd_zoom = use_signal(|| 100u32);
 
-    // Modals & forms
-    let mut new_db_open = use_signal(|| false);
+    // Workspace forms (full-page tabs instead of cramped popups)
     let mut new_db_name = use_signal(String::new);
 
-    let mut new_table_open = use_signal(|| false);
     let mut new_table_name = use_signal(String::new);
     let mut new_table_cols = use_signal(|| {
         vec![
             CreateColumnDraft {
                 name: "id".into(),
-                data_type: "INT".into(),
+                data_type: "BIGINT UNSIGNED".into(),
                 nullable: false,
                 primary_key: true,
                 auto_increment: true,
@@ -82,7 +83,6 @@ pub fn DatabaseView(
     let mut edit_row_values = use_signal(Vec::<(String, String)>::new);
     let mut confirm_delete_row = use_signal(|| None::<usize>);
 
-    let mut transfer_open = use_signal(|| false);
     let mut is_transferring = use_signal(|| false);
     let mut import_path_input = use_signal(|| format!("{www_dir_display}\\backup.sql"));
     let mut export_path_input = use_signal(|| format!("{www_dir_display}\\export.sql"));
@@ -409,15 +409,15 @@ pub fn DatabaseView(
                     }
                     button {
                         r#type: "button",
-                        class: "btn-outline-pill",
-                        onclick: move |_| transfer_open.set(true),
+                        class: if *active_tab.read() == DbWorkspaceTab::ImportExport { "btn-primary-pill" } else { "btn-outline-pill" },
+                        onclick: move |_| active_tab.set(DbWorkspaceTab::ImportExport),
                         IconDownload { size: 14 }
                         span { "Import / Export .sql" }
                     }
                     button {
                         r#type: "button",
                         class: "btn-primary-pill",
-                        onclick: move |_| new_db_open.set(true),
+                        onclick: move |_| active_tab.set(DbWorkspaceTab::CreateDatabase),
                         "+ New DB"
                     }
                 }
@@ -489,8 +489,8 @@ pub fn DatabaseView(
                         if selected_db.read().is_some() {
                             button {
                                 r#type: "button",
-                                class: "btn-outline-pill btn-sm",
-                                onclick: move |_| new_table_open.set(true),
+                                class: if *active_tab.read() == DbWorkspaceTab::CreateTable { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                onclick: move |_| active_tab.set(DbWorkspaceTab::CreateTable),
                                 "+ Table"
                             }
                         }
@@ -1099,6 +1099,447 @@ pub fn DatabaseView(
                                     }
                                 }
                             },
+
+                            DbWorkspaceTab::CreateDatabase => {
+                                let preview_name = {
+                                    let trimmed = new_db_name.read().trim().to_string();
+                                    if trimmed.is_empty() {
+                                        "db_proyek_baru".to_string()
+                                    } else {
+                                        trimmed.replace('`', "``")
+                                    }
+                                };
+                                let preview_sql = format!(
+                                    "CREATE DATABASE `{preview_name}`\n  CHARACTER SET utf8mb4\n  COLLATE utf8mb4_unicode_ci;"
+                                );
+                                rsx! {
+                                    div { class: "mt-3",
+                                        div { class: "card-head",
+                                            div {
+                                                h2 { class: "card-title", "Buat Database Baru" }
+                                                p { class: "muted-text text-xs",
+                                                    "Database otomatis menggunakan charset utf8mb4_unicode_ci (aman untuk Laravel, PHP, dan emoji)."
+                                                }
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill btn-sm",
+                                                onclick: move |_| active_tab.set(DbWorkspaceTab::TableEditor),
+                                                "Kembali ke Table Editor"
+                                            }
+                                        }
+
+                                        div { class: "two-col-grid mt-4",
+                                            div { class: "form-field",
+                                                label { class: "form-label", "Nama Database (huruf, angka, underscore)" }
+                                                input {
+                                                    class: "velox-input",
+                                                    value: "{new_db_name}",
+                                                    placeholder: "db_pengajuan_paspor",
+                                                    oninput: move |e| new_db_name.set(e.value()),
+                                                }
+                                            }
+                                            div { class: "form-field",
+                                                label { class: "form-label", "Charset & Collation Default" }
+                                                input {
+                                                    class: "velox-input",
+                                                    value: "utf8mb4 / utf8mb4_unicode_ci",
+                                                    disabled: true,
+                                                }
+                                            }
+                                        }
+
+                                        div { class: "sql-preview-box", "{preview_sql}" }
+
+                                        div { class: "row-actions mt-4",
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-primary-pill",
+                                                onclick: move |_| {
+                                                    let name = new_db_name.read().trim().to_string();
+                                                    let c = c_create_db.clone();
+                                                    let mut sel_fn = sel_create_db.clone();
+                                                    spawn(async move {
+                                                        match c.call(IpcRequest::DbCreateDatabase(name.clone())).await {
+                                                            Ok(_) => {
+                                                                new_db_name.set(String::new());
+                                                                db_notice.set(Some(format!("Database `{name}` berhasil dibuat.")));
+                                                                if let Ok(IpcResponse::Databases(dbs)) = c.call(IpcRequest::DbListDatabases).await {
+                                                                    databases.set(dbs);
+                                                                }
+                                                                sel_fn(name);
+                                                                active_tab.set(DbWorkspaceTab::CreateTable);
+                                                            }
+                                                            Err(e) => db_notice.set(Some(e.to_string())),
+                                                        }
+                                                    });
+                                                },
+                                                "Buat Database & Lanjut Bikin Tabel"
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill",
+                                                onclick: move |_| active_tab.set(DbWorkspaceTab::TableEditor),
+                                                "Batal"
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+
+                            DbWorkspaceTab::CreateTable => {
+                                let target_db = selected_db
+                                    .read()
+                                    .clone()
+                                    .unwrap_or_else(|| "(pilih database di sidebar kiri)".into());
+                                let preview_tbl = {
+                                    let t = new_table_name.read().trim().to_string();
+                                    if t.is_empty() { "mahasiswa".to_string() } else { t }
+                                };
+                                let preview_cols: Vec<String> = new_table_cols
+                                    .read()
+                                    .iter()
+                                    .map(|c| {
+                                        let cname = if c.name.trim().is_empty() { "kolom" } else { c.name.trim() };
+                                        let dtype = if c.data_type.trim().is_empty() { "VARCHAR(120)" } else { c.data_type.trim() };
+                                        let mut line = format!("  `{cname}` {dtype}");
+                                        if !c.nullable {
+                                            line.push_str(" NOT NULL");
+                                        }
+                                        if c.auto_increment {
+                                            line.push_str(" AUTO_INCREMENT");
+                                        }
+                                        line
+                                    })
+                                    .collect();
+                                let pks: Vec<String> = new_table_cols
+                                    .read()
+                                    .iter()
+                                    .filter(|c| c.primary_key && !c.name.trim().is_empty())
+                                    .map(|c| format!("`{}`", c.name.trim()))
+                                    .collect();
+                                let mut ddl_lines = preview_cols;
+                                if !pks.is_empty() {
+                                    ddl_lines.push(format!("  PRIMARY KEY ({})", pks.join(", ")));
+                                }
+                                let ddl_preview = format!(
+                                    "CREATE TABLE `{preview_tbl}` (\n{}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+                                    ddl_lines.join(",\n")
+                                );
+
+                                rsx! {
+                                    div { class: "mt-3",
+                                        div { class: "card-head",
+                                            div {
+                                                h2 { class: "card-title", "Buat Tabel Baru (Table Designer)" }
+                                                p { class: "muted-text text-xs",
+                                                    "Database tujuan: {target_db} · Susun kolom, tipe data, Primary Key, dan Auto Increment."
+                                                }
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill btn-sm",
+                                                onclick: move |_| active_tab.set(DbWorkspaceTab::TableEditor),
+                                                "Kembali ke Table Editor"
+                                            }
+                                        }
+
+                                        div { class: "two-col-grid mt-4",
+                                            div { class: "form-field",
+                                                label { class: "form-label", "Nama Tabel" }
+                                                input {
+                                                    class: "velox-input",
+                                                    value: "{new_table_name}",
+                                                    placeholder: "mahasiswa",
+                                                    oninput: move |e| new_table_name.set(e.value()),
+                                                }
+                                            }
+                                            div { class: "form-field",
+                                                label { class: "form-label", "Database Tujuan" }
+                                                input {
+                                                    class: "velox-input",
+                                                    value: "{target_db}",
+                                                    disabled: true,
+                                                }
+                                            }
+                                        }
+
+                                        div { class: "mt-4",
+                                            div { class: "db-designer-head",
+                                                span { "Nama Kolom" }
+                                                span { "Tipe Data (INT, VARCHAR(120), TEXT, DATE)" }
+                                                span { "PK" }
+                                                span { "AI" }
+                                                span { "NULL" }
+                                                span { "" }
+                                            }
+                                            for (idx, col) in new_table_cols.read().iter().cloned().enumerate() {
+                                                div { key: "nc-{idx}", class: "db-designer-row",
+                                                    input {
+                                                        class: "velox-input",
+                                                        placeholder: "nama_kolom",
+                                                        value: "{col.name}",
+                                                        oninput: move |e| {
+                                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                                c.name = e.value();
+                                                            }
+                                                        },
+                                                    }
+                                                    input {
+                                                        class: "velox-input",
+                                                        placeholder: "VARCHAR(120)",
+                                                        value: "{col.data_type}",
+                                                        oninput: move |e| {
+                                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                                c.data_type = e.value();
+                                                            }
+                                                        },
+                                                    }
+                                                    button {
+                                                        r#type: "button",
+                                                        class: if col.primary_key { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                                        onclick: move |_| {
+                                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                                c.primary_key = !c.primary_key;
+                                                                if c.primary_key {
+                                                                    c.nullable = false;
+                                                                }
+                                                            }
+                                                        },
+                                                        "PK"
+                                                    }
+                                                    button {
+                                                        r#type: "button",
+                                                        class: if col.auto_increment { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                                        onclick: move |_| {
+                                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                                c.auto_increment = !c.auto_increment;
+                                                                if c.auto_increment {
+                                                                    c.primary_key = true;
+                                                                    c.nullable = false;
+                                                                }
+                                                            }
+                                                        },
+                                                        "AI"
+                                                    }
+                                                    button {
+                                                        r#type: "button",
+                                                        class: if col.nullable { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                                        onclick: move |_| {
+                                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                                c.nullable = !c.nullable;
+                                                            }
+                                                        },
+                                                        "NULL"
+                                                    }
+                                                    button {
+                                                        r#type: "button",
+                                                        class: "btn-outline-pill btn-sm",
+                                                        onclick: move |_| {
+                                                            let mut list = new_table_cols.write();
+                                                            if idx < list.len() {
+                                                                list.remove(idx);
+                                                            }
+                                                        },
+                                                        IconClose { size: 11 }
+                                                    }
+                                                }
+                                            }
+                                            div { class: "snippet-strip mt-3",
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| new_table_cols.write().push(CreateColumnDraft {
+                                                        name: String::new(),
+                                                        data_type: "VARCHAR(120)".into(),
+                                                        nullable: true,
+                                                        primary_key: false,
+                                                        auto_increment: false,
+                                                    }),
+                                                    "+ Tambah Kolom"
+                                                }
+                                                button {
+                                                    r#type: "button",
+                                                    class: "btn-outline-pill btn-sm",
+                                                    onclick: move |_| new_table_cols.write().push(CreateColumnDraft {
+                                                        name: "created_at".into(),
+                                                        data_type: "TIMESTAMP".into(),
+                                                        nullable: true,
+                                                        primary_key: false,
+                                                        auto_increment: false,
+                                                    }),
+                                                    "+ created_at"
+                                                }
+                                            }
+                                        }
+
+                                        div { class: "sql-preview-box", "{ddl_preview}" }
+
+                                        div { class: "row-actions mt-4",
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-primary-pill",
+                                                onclick: move |_| {
+                                                    let Some(db) = selected_db.read().clone() else {
+                                                        db_notice.set(Some("Pilih database tujuan dulu di sidebar kiri.".into()));
+                                                        return;
+                                                    };
+                                                    let tbl = new_table_name.read().trim().to_string();
+                                                    let cols = new_table_cols.read().clone();
+                                                    let c = c_create_tbl.clone();
+                                                    let mut sel_fn = sel_create_tbl.clone();
+                                                    spawn(async move {
+                                                        match c
+                                                            .call(IpcRequest::DbCreateTable {
+                                                                database: db.clone(),
+                                                                table: tbl.clone(),
+                                                                columns: cols,
+                                                            })
+                                                            .await
+                                                        {
+                                                            Ok(_) => {
+                                                                new_table_name.set(String::new());
+                                                                new_table_cols.set(vec![
+                                                                    CreateColumnDraft {
+                                                                        name: "id".into(),
+                                                                        data_type: "BIGINT UNSIGNED".into(),
+                                                                        nullable: false,
+                                                                        primary_key: true,
+                                                                        auto_increment: true,
+                                                                    },
+                                                                    CreateColumnDraft {
+                                                                        name: "nama".into(),
+                                                                        data_type: "VARCHAR(120)".into(),
+                                                                        nullable: false,
+                                                                        primary_key: false,
+                                                                        auto_increment: false,
+                                                                    },
+                                                                ]);
+                                                                db_notice.set(Some(format!("Tabel `{tbl}` berhasil dibuat.")));
+                                                                sel_fn(db);
+                                                                active_tab.set(DbWorkspaceTab::TableEditor);
+                                                            }
+                                                            Err(e) => db_notice.set(Some(e.to_string())),
+                                                        }
+                                                    });
+                                                },
+                                                "Simpan Tabel"
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill",
+                                                onclick: move |_| active_tab.set(DbWorkspaceTab::TableEditor),
+                                                "Batal"
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+
+                            DbWorkspaceTab::ImportExport => {
+                                let target_db = selected_db
+                                    .read()
+                                    .clone()
+                                    .unwrap_or_else(|| "(belum ada database dipilih)".into());
+                                rsx! {
+                                    div { class: "mt-3",
+                                        div { class: "card-head",
+                                            div {
+                                                h2 { class: "card-title", "Import & Export File .sql" }
+                                                p { class: "muted-text text-xs",
+                                                    "Database aktif: {target_db} · Streaming langsung via mariadb.exe / mariadb-dump.exe (aman untuk dump ratusan MB)."
+                                                }
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill btn-sm",
+                                                onclick: move |_| active_tab.set(DbWorkspaceTab::TableEditor),
+                                                "Kembali ke Table Editor"
+                                            }
+                                        }
+
+                                        div { class: "two-col-grid mt-4",
+                                            div { class: "service-row-card",
+                                                div { class: "form-field", style: "width: 100%;",
+                                                    label { class: "form-label", "Import .sql ke database `{target_db}`" }
+                                                    input {
+                                                        class: "velox-input",
+                                                        value: "{import_path_input}",
+                                                        oninput: move |e| import_path_input.set(e.value()),
+                                                    }
+                                                    button {
+                                                        r#type: "button",
+                                                        class: "btn-primary-pill btn-sm mt-3",
+                                                        style: "align-self: flex-start;",
+                                                        disabled: *is_transferring.read(),
+                                                        onclick: move |_| {
+                                                            let Some(db) = selected_db.read().clone() else {
+                                                                db_notice.set(Some("Pilih database tujuan dulu di sidebar kiri.".into()));
+                                                                return;
+                                                            };
+                                                            let sql_path = PathBuf::from(import_path_input.read().trim());
+                                                            let c = c_import_sql.clone();
+                                                            let mut sel_fn = sel_import_sql.clone();
+                                                            is_transferring.set(true);
+                                                            spawn(async move {
+                                                                match c.call(IpcRequest::DbImportSqlDump { database: db.clone(), sql_path }).await {
+                                                                    Ok(_) => {
+                                                                        db_notice.set(Some(format!("Import .sql ke `{db}` berhasil!")));
+                                                                        sel_fn(db);
+                                                                        active_tab.set(DbWorkspaceTab::TableEditor);
+                                                                    }
+                                                                    Err(e) => db_notice.set(Some(e.to_string())),
+                                                                }
+                                                                is_transferring.set(false);
+                                                            });
+                                                        },
+                                                        IconSliders { size: 12 }
+                                                        span { if *is_transferring.read() { "Mengimpor..." } else { "Jalankan Import .sql" } }
+                                                    }
+                                                }
+                                            }
+
+                                            div { class: "service-row-card",
+                                                div { class: "form-field", style: "width: 100%;",
+                                                    label { class: "form-label", "Export database `{target_db}` ke file .sql" }
+                                                    input {
+                                                        class: "velox-input",
+                                                        value: "{export_path_input}",
+                                                        oninput: move |e| export_path_input.set(e.value()),
+                                                    }
+                                                    button {
+                                                        r#type: "button",
+                                                        class: "btn-outline-pill btn-sm mt-3",
+                                                        style: "align-self: flex-start;",
+                                                        disabled: *is_transferring.read(),
+                                                        onclick: move |_| {
+                                                            let Some(db) = selected_db.read().clone() else {
+                                                                db_notice.set(Some("Pilih database yang mau di-export dulu.".into()));
+                                                                return;
+                                                            };
+                                                            let dest_path = PathBuf::from(export_path_input.read().trim());
+                                                            let c = c_export_sql.clone();
+                                                            is_transferring.set(true);
+                                                            spawn(async move {
+                                                                match c.call(IpcRequest::DbExportSqlDump { database: db, dest_path }).await {
+                                                                    Ok(IpcResponse::ExportedPath(p)) => {
+                                                                        db_notice.set(Some(format!("Export .sql berhasil disimpan ke {}", p.display())));
+                                                                    }
+                                                                    Ok(_) => {}
+                                                                    Err(e) => db_notice.set(Some(e.to_string())),
+                                                                }
+                                                                is_transferring.set(false);
+                                                            });
+                                                        },
+                                                        IconDownload { size: 12 }
+                                                        span { if *is_transferring.read() { "Mengekspor..." } else { "Export .sql" } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             }
                         }
                     }
@@ -1113,220 +1554,6 @@ pub fn DatabaseView(
                                     tables.read().len(),
                                     format_bytes(total_bytes)
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Modal: + New Database
-            if *new_db_open.read() {
-                div { class: "drawer-backdrop",
-                    div { class: "modal-card bento-card",
-                        div { class: "modal-header-nowrap",
-                            h2 { class: "card-title", "Buat Database Baru" }
-                            button {
-                                r#type: "button",
-                                class: "btn-outline-pill btn-sm",
-                                onclick: move |_| new_db_open.set(false),
-                                "Tutup"
-                            }
-                        }
-                        div { class: "form-field",
-                            label { class: "form-label", "Nama Database (huruf, angka, underscore)" }
-                            input {
-                                class: "velox-input",
-                                value: "{new_db_name}",
-                                placeholder: "db_pengajuan_paspor",
-                                oninput: move |e| new_db_name.set(e.value()),
-                            }
-                        }
-                        div { class: "row-actions mt-4",
-                            button {
-                                r#type: "button",
-                                class: "btn-primary-pill",
-                                onclick: move |_| {
-                                    let name = new_db_name.read().trim().to_string();
-                                    let c = c_create_db.clone();
-                                    let mut sel_fn = sel_create_db.clone();
-                                    spawn(async move {
-                                        match c.call(IpcRequest::DbCreateDatabase(name.clone())).await {
-                                            Ok(_) => {
-                                                new_db_open.set(false);
-                                                new_db_name.set(String::new());
-                                                db_notice.set(Some(format!("Database `{name}` berhasil dibuat.")));
-                                                if let Ok(IpcResponse::Databases(dbs)) = c.call(IpcRequest::DbListDatabases).await {
-                                                    databases.set(dbs);
-                                                }
-                                                sel_fn(name);
-                                            }
-                                            Err(e) => db_notice.set(Some(e.to_string())),
-                                        }
-                                    });
-                                },
-                                "Buat Database"
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Modal: + Create Table
-            if *new_table_open.read() {
-                div { class: "drawer-backdrop",
-                    div { class: "modal-card bento-card",
-                        div { class: "modal-header-nowrap",
-                            h2 { class: "card-title", "Buat Tabel Baru" }
-                            button {
-                                r#type: "button",
-                                class: "btn-outline-pill btn-sm",
-                                onclick: move |_| new_table_open.set(false),
-                                "Tutup"
-                            }
-                        }
-                        div { class: "form-field",
-                            label { class: "form-label", "Nama Tabel" }
-                            input {
-                                class: "velox-input",
-                                value: "{new_table_name}",
-                                placeholder: "mahasiswa",
-                                oninput: move |e| new_table_name.set(e.value()),
-                            }
-                        }
-                        div { class: "mt-3",
-                            for (idx, col) in new_table_cols.read().iter().cloned().enumerate() {
-                                div { key: "nc-{idx}", class: "kv-row",
-                                    input {
-                                        class: "velox-input",
-                                        style: "min-width: 110px;",
-                                        placeholder: "Nama kolom",
-                                        value: "{col.name}",
-                                        oninput: move |e| {
-                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
-                                                c.name = e.value();
-                                            }
-                                        },
-                                    }
-                                    input {
-                                        class: "velox-input",
-                                        style: "min-width: 120px;",
-                                        placeholder: "VARCHAR(120)",
-                                        value: "{col.data_type}",
-                                        oninput: move |e| {
-                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
-                                                c.data_type = e.value();
-                                            }
-                                        },
-                                    }
-                                    button {
-                                        r#type: "button",
-                                        class: if col.primary_key { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
-                                        onclick: move |_| {
-                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
-                                                c.primary_key = !c.primary_key;
-                                                if c.primary_key {
-                                                    c.nullable = false;
-                                                }
-                                            }
-                                        },
-                                        "PK"
-                                    }
-                                    button {
-                                        r#type: "button",
-                                        class: if col.auto_increment { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
-                                        onclick: move |_| {
-                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
-                                                c.auto_increment = !c.auto_increment;
-                                                if c.auto_increment {
-                                                    c.primary_key = true;
-                                                    c.nullable = false;
-                                                }
-                                            }
-                                        },
-                                        "AI"
-                                    }
-                                    button {
-                                        r#type: "button",
-                                        class: if col.nullable { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
-                                        onclick: move |_| {
-                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
-                                                c.nullable = !c.nullable;
-                                            }
-                                        },
-                                        "NULL"
-                                    }
-                                    button {
-                                        r#type: "button",
-                                        class: "btn-outline-pill btn-sm",
-                                        onclick: move |_| {
-                                            let mut list = new_table_cols.write();
-                                            if idx < list.len() {
-                                                list.remove(idx);
-                                            }
-                                        },
-                                        IconClose { size: 11 }
-                                    }
-                                }
-                            }
-                            button {
-                                r#type: "button",
-                                class: "btn-outline-pill btn-sm mt-3",
-                                onclick: move |_| new_table_cols.write().push(CreateColumnDraft {
-                                    name: String::new(),
-                                    data_type: "VARCHAR(120)".into(),
-                                    nullable: true,
-                                    primary_key: false,
-                                    auto_increment: false,
-                                }),
-                                "+ Tambah Kolom"
-                            }
-                        }
-                        div { class: "row-actions mt-4",
-                            button {
-                                r#type: "button",
-                                class: "btn-primary-pill",
-                                onclick: move |_| {
-                                    let Some(db) = selected_db.read().clone() else { return; };
-                                    let tbl = new_table_name.read().trim().to_string();
-                                    let cols = new_table_cols.read().clone();
-                                    let c = c_create_tbl.clone();
-                                    let mut sel_fn = sel_create_tbl.clone();
-                                    spawn(async move {
-                                        match c
-                                            .call(IpcRequest::DbCreateTable {
-                                                database: db.clone(),
-                                                table: tbl.clone(),
-                                                columns: cols,
-                                            })
-                                            .await
-                                        {
-                                            Ok(_) => {
-                                                new_table_open.set(false);
-                                                new_table_name.set(String::new());
-                                                new_table_cols.set(vec![
-                                                    CreateColumnDraft {
-                                                        name: "id".into(),
-                                                        data_type: "BIGINT UNSIGNED".into(),
-                                                        nullable: false,
-                                                        primary_key: true,
-                                                        auto_increment: true,
-                                                    },
-                                                    CreateColumnDraft {
-                                                        name: "nama".into(),
-                                                        data_type: "VARCHAR(120)".into(),
-                                                        nullable: false,
-                                                        primary_key: false,
-                                                        auto_increment: false,
-                                                    },
-                                                ]);
-                                                db_notice.set(Some(format!("Tabel `{tbl}` berhasil dibuat.")));
-                                                sel_fn(db);
-                                            }
-                                            Err(e) => db_notice.set(Some(e.to_string())),
-                                        }
-                                    });
-                                },
-                                "Simpan Tabel"
                             }
                         }
                     }
@@ -1406,107 +1633,10 @@ pub fn DatabaseView(
                 }
             }
 
-            // Modal: Import / Export .sql Dump
-            if *transfer_open.read() {
-                div { class: "drawer-backdrop",
-                    div { class: "modal-card bento-card",
-                        div { class: "modal-header-nowrap",
-                            div {
-                                h2 { class: "card-title", "Import & Export File .sql" }
-                                p { class: "muted-text text-xs",
-                                    "Streaming langsung via mariadb.exe / mariadb-dump.exe — aman untuk dump ratusan MB."
-                                }
-                            }
-                            button {
-                                r#type: "button",
-                                class: "btn-outline-pill btn-sm",
-                                onclick: move |_| transfer_open.set(false),
-                                "Tutup"
-                            }
-                        }
-
-                        div { class: "form-field",
-                            label { class: "form-label", "Import .sql ke database aktif" }
-                            input {
-                                class: "velox-input",
-                                value: "{import_path_input}",
-                                oninput: move |e| import_path_input.set(e.value()),
-                            }
-                            button {
-                                r#type: "button",
-                                class: "btn-primary-pill btn-sm mt-3",
-                                style: "align-self: flex-start;",
-                                disabled: *is_transferring.read(),
-                                onclick: move |_| {
-                                    let Some(db) = selected_db.read().clone() else {
-                                        db_notice.set(Some("Pilih database tujuan dulu di sidebar kiri.".into()));
-                                        return;
-                                    };
-                                    let sql_path = PathBuf::from(import_path_input.read().trim());
-                                    let c = c_import_sql.clone();
-                                    let mut sel_fn = sel_import_sql.clone();
-                                    is_transferring.set(true);
-                                    spawn(async move {
-                                        match c.call(IpcRequest::DbImportSqlDump { database: db.clone(), sql_path }).await {
-                                            Ok(_) => {
-                                                transfer_open.set(false);
-                                                db_notice.set(Some(format!("Import .sql ke `{db}` berhasil!")));
-                                                sel_fn(db);
-                                            }
-                                            Err(e) => db_notice.set(Some(e.to_string())),
-                                        }
-                                        is_transferring.set(false);
-                                    });
-                                },
-                                IconSliders { size: 12 }
-                                span { if *is_transferring.read() { "Mengimpor..." } else { "Jalankan Import .sql" } }
-                            }
-                        }
-
-                        div { class: "form-field mt-4",
-                            label { class: "form-label", "Export database aktif ke file .sql" }
-                            input {
-                                class: "velox-input",
-                                value: "{export_path_input}",
-                                oninput: move |e| export_path_input.set(e.value()),
-                            }
-                            button {
-                                r#type: "button",
-                                class: "btn-outline-pill btn-sm mt-3",
-                                style: "align-self: flex-start;",
-                                disabled: *is_transferring.read(),
-                                onclick: move |_| {
-                                    let Some(db) = selected_db.read().clone() else {
-                                        db_notice.set(Some("Pilih database yang mau di-export dulu.".into()));
-                                        return;
-                                    };
-                                    let dest_path = PathBuf::from(export_path_input.read().trim());
-                                    let c = c_export_sql.clone();
-                                    is_transferring.set(true);
-                                    spawn(async move {
-                                        match c.call(IpcRequest::DbExportSqlDump { database: db, dest_path }).await {
-                                            Ok(IpcResponse::ExportedPath(p)) => {
-                                                transfer_open.set(false);
-                                                db_notice.set(Some(format!("Export .sql berhasil disimpan ke {}", p.display())));
-                                            }
-                                            Ok(_) => {}
-                                            Err(e) => db_notice.set(Some(e.to_string())),
-                                        }
-                                        is_transferring.set(false);
-                                    });
-                                },
-                                IconDownload { size: 12 }
-                                span { if *is_transferring.read() { "Mengekspor..." } else { "Export .sql" } }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Modal: Edit Row (Update by Primary Key)
             if *edit_row_open.read() {
                 div { class: "drawer-backdrop",
-                    div { class: "modal-card",
+                    div { class: "modal-card bento-card",
                         div { class: "card-head",
                             h2 { class: "card-title", "Edit Baris Data" }
                             button {
