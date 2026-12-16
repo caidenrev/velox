@@ -249,10 +249,11 @@ pub fn ProjectsView(
                     } else {
                         for (proj, state) in awake_col {
                             {
+                                let proj_key = proj.id.clone();
                                 let tunnel = active_tunnels.get(&proj.id).cloned();
                                 rsx! {
                                     ProjectCard {
-                                        key: "{proj.id}",
+                                        key: "{proj_key}",
                                         project: proj,
                                         state,
                                         tunnel,
@@ -288,10 +289,11 @@ pub fn ProjectsView(
                     } else {
                         for (proj, state) in sleeping_col {
                             {
+                                let proj_key = proj.id.clone();
                                 let tunnel = active_tunnels.get(&proj.id).cloned();
                                 rsx! {
                                     ProjectCard {
-                                        key: "{proj.id}",
+                                        key: "{proj_key}",
                                         project: proj,
                                         state,
                                         tunnel,
@@ -327,10 +329,11 @@ pub fn ProjectsView(
                     } else {
                         for (proj, state) in stopped_col {
                             {
+                                let proj_key = proj.id.clone();
                                 let tunnel = active_tunnels.get(&proj.id).cloned();
                                 rsx! {
                                     ProjectCard {
-                                        key: "{proj.id}",
+                                        key: "{proj_key}",
                                         project: proj,
                                         state,
                                         tunnel,
