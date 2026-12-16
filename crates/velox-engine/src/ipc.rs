@@ -764,30 +764,36 @@ impl IpcClient {
     }
 
     pub async fn call(&self, request: IpcRequest) -> Result<IpcResponse, EngineError> {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await?;
-        let env = WireEnvelope {
-            token: self.token.clone(),
-            request,
-        };
-        let mut payload = serde_json::to_vec(&env)?;
-        payload.push(b'\n');
-        stream.write_all(&payload).await?;
-        stream.flush().await?;
+        tokio::time::timeout(std::time::Duration::from_secs(200), async {
+            let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await?;
+            let env = WireEnvelope {
+                token: self.token.clone(),
+                request,
+            };
+            let mut payload = serde_json::to_vec(&env)?;
+            payload.push(b'\n');
+            stream.write_all(&payload).await?;
+            stream.flush().await?;
 
-        let mut reader = BufReader::new(stream.take(MAX_IPC_RESPONSE_BYTES));
-        let mut resp_line = String::new();
-        reader.read_line(&mut resp_line).await?;
-        if resp_line.is_empty() {
-            return Err(EngineError::Ipc(
-                "Koneksi ke service Velox terputus".into(),
-            ));
-        }
+            let mut reader = BufReader::new(stream.take(MAX_IPC_RESPONSE_BYTES));
+            let mut resp_line = String::new();
+            reader.read_line(&mut resp_line).await?;
+            if resp_line.is_empty() {
+                return Err(EngineError::Ipc(
+                    "Koneksi ke service Velox terputus".into(),
+                ));
+            }
 
-        let resp: IpcResponse = serde_json::from_str(resp_line.trim_end())?;
-        if let IpcResponse::Error(msg) = resp {
-            return Err(EngineError::Ipc(msg));
-        }
-        Ok(resp)
+            let resp: IpcResponse = serde_json::from_str(resp_line.trim_end())?;
+            if let IpcResponse::Error(msg) = resp {
+                return Err(EngineError::Ipc(msg));
+            }
+            Ok(resp)
+        })
+        .await
+        .map_err(|_| {
+            EngineError::Ipc("Permintaan ke service Velox melebihi batas waktu (timeout).".into())
+        })?
     }
 
     pub async fn get_snapshot(&self) -> Result<EngineSnapshot, EngineError> {

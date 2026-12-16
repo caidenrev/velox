@@ -4,7 +4,8 @@ use dioxus::prelude::*;
 use velox_engine::{
     analytics::format_bytes,
     db_studio::{
-        CreateColumnDraft, DatabaseEntry, ErdSchema, RawSqlOutcome, TablePage, TableSummary,
+        erd_edge_geometry, CreateColumnDraft, DatabaseEntry, ErdSchema, RawSqlOutcome, TablePage,
+        TableSummary,
     },
     ipc::{IpcClient, IpcRequest, IpcResponse},
 };
@@ -76,52 +77,81 @@ pub fn DatabaseView(
     let mut insert_row_open = use_signal(|| false);
     let mut insert_values = use_signal(Vec::<(String, String)>::new);
 
+    let mut edit_row_open = use_signal(|| false);
+    let mut edit_row_pks = use_signal(Vec::<(String, String)>::new);
+    let mut edit_row_values = use_signal(Vec::<(String, String)>::new);
+    let mut confirm_delete_row = use_signal(|| None::<usize>);
+
     let mut transfer_open = use_signal(|| false);
+    let mut is_transferring = use_signal(|| false);
     let mut import_path_input = use_signal(|| format!("{www_dir_display}\\backup.sql"));
     let mut export_path_input = use_signal(|| format!("{www_dir_display}\\export.sql"));
 
     let mut db_notice = use_signal(|| None::<String>);
     let mut is_loading = use_signal(|| false);
+    let mut db_req_id = use_signal(|| 0u64);
+    let mut tbl_req_id = use_signal(|| 0u64);
+    let mut prev_mariadb_running = use_signal(|| false);
 
-    // Initial load when MySQL is running
+    // Auto-load when mounted and whenever MySQL transitions Stopped -> Running
     {
         let c = client.clone();
-        use_future(move || {
-            let c = c.clone();
-            async move {
-                if let Ok(IpcResponse::Databases(dbs)) = c.call(IpcRequest::DbListDatabases).await {
-                    let first_user = dbs.iter().find(|d| !d.is_system).map(|d| d.name.clone());
-                    databases.set(dbs);
-                    if let Some(db) = first_user {
-                        selected_db.set(Some(db.clone()));
-                        if let Ok(IpcResponse::Tables(tbls)) =
-                            c.call(IpcRequest::DbListTables(db.clone())).await
-                        {
-                            let first_tbl = tbls.first().map(|t| t.name.clone());
-                            tables.set(tbls);
-                            if let Some(t) = first_tbl {
-                                selected_table.set(Some(t.clone()));
-                                if let Ok(IpcResponse::TablePage(tp)) = c
-                                    .call(IpcRequest::DbFetchTablePage {
-                                        database: db.clone(),
-                                        table: t,
-                                        page: 0,
-                                        page_size: 50,
-                                        sort_col: None,
-                                    })
-                                    .await
-                                {
-                                    table_page.set(Some(tp));
+        use_effect(move || {
+            let was_running = *prev_mariadb_running.peek();
+            if mariadb_running && !was_running {
+                prev_mariadb_running.set(true);
+                let c = c.clone();
+                let next_id = *db_req_id.peek() + 1;
+                db_req_id.set(next_id);
+                spawn(async move {
+                    if let Ok(IpcResponse::Databases(dbs)) =
+                        c.call(IpcRequest::DbListDatabases).await
+                    {
+                        if *db_req_id.peek() != next_id {
+                            return;
+                        }
+                        let first_user = dbs.iter().find(|d| !d.is_system).map(|d| d.name.clone());
+                        databases.set(dbs);
+                        if let Some(db) = first_user {
+                            selected_db.set(Some(db.clone()));
+                            if let Ok(IpcResponse::Tables(tbls)) =
+                                c.call(IpcRequest::DbListTables(db.clone())).await
+                            {
+                                if *db_req_id.peek() != next_id {
+                                    return;
+                                }
+                                let first_tbl = tbls.first().map(|t| t.name.clone());
+                                tables.set(tbls);
+                                if let Some(t) = first_tbl {
+                                    selected_table.set(Some(t.clone()));
+                                    if let Ok(IpcResponse::TablePage(tp)) = c
+                                        .call(IpcRequest::DbFetchTablePage {
+                                            database: db.clone(),
+                                            table: t,
+                                            page: 0,
+                                            page_size: 50,
+                                            sort_col: None,
+                                        })
+                                        .await
+                                    {
+                                        if *db_req_id.peek() == next_id {
+                                            table_page.set(Some(tp));
+                                        }
+                                    }
+                                }
+                            }
+                            if let Ok(IpcResponse::ErdSchema(erd)) =
+                                c.call(IpcRequest::DbGetErdSchema(db)).await
+                            {
+                                if *db_req_id.peek() == next_id {
+                                    erd_schema.set(Some(erd));
                                 }
                             }
                         }
-                        if let Ok(IpcResponse::ErdSchema(erd)) =
-                            c.call(IpcRequest::DbGetErdSchema(db)).await
-                        {
-                            erd_schema.set(Some(erd));
-                        }
                     }
-                }
+                });
+            } else if !mariadb_running && was_running {
+                prev_mariadb_running.set(false);
             }
         });
     }
@@ -145,15 +175,23 @@ pub fn DatabaseView(
 
     let c_select_db = client.clone();
     let select_database = move |db_name: String| {
+        let req_id = *db_req_id.peek() + 1;
+        db_req_id.set(req_id);
         selected_db.set(Some(db_name.clone()));
         selected_table.set(None);
+        tables.set(Vec::new());
         table_page.set(None);
+        erd_schema.set(None);
+        confirm_delete_row.set(None);
         page_num.set(0);
         sort_col.set(None);
         let c = c_select_db.clone();
         spawn(async move {
             match c.call(IpcRequest::DbListTables(db_name.clone())).await {
                 Ok(IpcResponse::Tables(tbls)) => {
+                    if *db_req_id.peek() != req_id {
+                        return;
+                    }
                     let first_tbl = tbls.first().map(|t| t.name.clone());
                     tables.set(tbls);
                     if let Some(t) = first_tbl {
@@ -168,23 +206,34 @@ pub fn DatabaseView(
                             })
                             .await
                         {
-                            table_page.set(Some(tp));
+                            if *db_req_id.peek() == req_id {
+                                table_page.set(Some(tp));
+                            }
                         }
                     }
                 }
                 Ok(_) => {}
-                Err(e) => db_notice.set(Some(e.to_string())),
+                Err(e) => {
+                    if *db_req_id.peek() == req_id {
+                        db_notice.set(Some(e.to_string()));
+                    }
+                }
             }
             if let Ok(IpcResponse::ErdSchema(erd)) = c.call(IpcRequest::DbGetErdSchema(db_name)).await
             {
-                erd_schema.set(Some(erd));
+                if *db_req_id.peek() == req_id {
+                    erd_schema.set(Some(erd));
+                }
             }
         });
     };
 
     let c_fetch_tbl = client.clone();
     let load_table = move |db: String, tbl: String, p: u32, sort: Option<(String, bool)>| {
+        let req_id = *tbl_req_id.peek() + 1;
+        tbl_req_id.set(req_id);
         selected_table.set(Some(tbl.clone()));
+        confirm_delete_row.set(None);
         page_num.set(p);
         sort_col.set(sort.clone());
         let c = c_fetch_tbl.clone();
@@ -199,9 +248,17 @@ pub fn DatabaseView(
                 })
                 .await
             {
-                Ok(IpcResponse::TablePage(tp)) => table_page.set(Some(tp)),
+                Ok(IpcResponse::TablePage(tp)) => {
+                    if *tbl_req_id.peek() == req_id {
+                        table_page.set(Some(tp));
+                    }
+                }
                 Ok(_) => {}
-                Err(e) => db_notice.set(Some(e.to_string())),
+                Err(e) => {
+                    if *tbl_req_id.peek() == req_id {
+                        db_notice.set(Some(e.to_string()));
+                    }
+                }
             }
         });
     };
@@ -226,6 +283,11 @@ pub fn DatabaseView(
                 Ok(IpcResponse::SqlOutcome(out)) => {
                     db_notice.set(None);
                     sql_outcome.set(Some(out));
+                    if let Ok(IpcResponse::Databases(dbs)) =
+                        c.call(IpcRequest::DbListDatabases).await
+                    {
+                        databases.set(dbs);
+                    }
                     // Refresh tables & ERD in case user ran CREATE/ALTER/DROP TABLE
                     if let Some(d) = db {
                         if let Ok(IpcResponse::Tables(tbls)) =
@@ -271,7 +333,17 @@ pub fn DatabaseView(
         let Some(db) = selected_db.read().clone() else {
             return;
         };
-        let dest = PathBuf::from(format!("{www_for_erd}\\{db}_erd.svg"));
+        let safe_db: String = db
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let dest = PathBuf::from(format!("{www_for_erd}\\{safe_db}_erd.svg"));
         let c = c_export_erd.clone();
         spawn(async move {
             match c
@@ -296,6 +368,7 @@ pub fn DatabaseView(
     let c_create_db = client.clone();
     let c_create_tbl = client.clone();
     let c_insert_row = client.clone();
+    let c_update_row = client.clone();
     let c_delete_row = client.clone();
     let c_import_sql = client.clone();
     let c_export_sql = client.clone();
@@ -303,6 +376,7 @@ pub fn DatabaseView(
     let sel_create_db = select_database.clone();
     let sel_create_tbl = select_database.clone();
     let sel_import_sql = select_database.clone();
+    let load_after_edit = load_table.clone();
 
     let mut reload_dbs_btn = reload_databases.clone();
 
@@ -620,39 +694,83 @@ pub fn DatabaseView(
                                                                             }
                                                                         }
                                                                     }
+                                                                    let pk_complete = pk_pairs.len() == tp.pk_columns.len();
+                                                                    let row_vals: Vec<(String, String)> = tp
+                                                                        .columns
+                                                                        .iter()
+                                                                        .enumerate()
+                                                                        .map(|(idx, col)| {
+                                                                            let val = row
+                                                                                .get(idx)
+                                                                                .and_then(|c| c.clone())
+                                                                                .unwrap_or_default();
+                                                                            (col.name.clone(), val)
+                                                                        })
+                                                                        .collect();
                                                                     let db_del = tp.database.clone();
                                                                     let tbl_del = tp.table.clone();
-                                                                    let p_cur = tp.page;
+                                                                    let next_page = if tp.rows.len() <= 1 && tp.page > 0 {
+                                                                        tp.page - 1
+                                                                    } else {
+                                                                        tp.page
+                                                                    };
                                                                     let s_cur = sort_col.read().clone();
                                                                     let c_del = c_delete_row.clone();
                                                                     let load_fn = load_table.clone();
+                                                                    let is_armed = *confirm_delete_row.read() == Some(r_idx);
+                                                                    let pk_for_edit = pk_pairs.clone();
                                                                     rsx! {
                                                                         td {
-                                                                            button {
-                                                                                r#type: "button",
-                                                                                class: "btn-danger-pill btn-sm",
-                                                                                onclick: move |_| {
-                                                                                    let c = c_del.clone();
-                                                                                    let d = db_del.clone();
-                                                                                    let t = tbl_del.clone();
-                                                                                    let pks = pk_pairs.clone();
-                                                                                    let s = s_cur.clone();
-                                                                                    let mut load_fn = load_fn.clone();
-                                                                                    spawn(async move {
-                                                                                        match c
-                                                                                            .call(IpcRequest::DbDeleteRow {
-                                                                                                database: d.clone(),
-                                                                                                table: t.clone(),
-                                                                                                pk_matches: pks,
-                                                                                            })
-                                                                                            .await
-                                                                                        {
-                                                                                            Ok(_) => load_fn(d, t, p_cur, s),
-                                                                                            Err(e) => db_notice.set(Some(e.to_string())),
-                                                                                        }
-                                                                                    });
-                                                                                },
-                                                                                "Hapus"
+                                                                            div { class: "row-actions",
+                                                                                button {
+                                                                                    r#type: "button",
+                                                                                    class: "btn-outline-pill btn-sm",
+                                                                                    disabled: !pk_complete,
+                                                                                    onclick: move |_| {
+                                                                                        edit_row_pks.set(pk_for_edit.clone());
+                                                                                        edit_row_values.set(row_vals.clone());
+                                                                                        edit_row_open.set(true);
+                                                                                    },
+                                                                                    "Edit"
+                                                                                }
+                                                                                if is_armed {
+                                                                                    button {
+                                                                                        r#type: "button",
+                                                                                        class: "btn-danger-pill btn-sm",
+                                                                                        disabled: !pk_complete,
+                                                                                        onclick: move |_| {
+                                                                                            let c = c_del.clone();
+                                                                                            let d = db_del.clone();
+                                                                                            let t = tbl_del.clone();
+                                                                                            let pks = pk_pairs.clone();
+                                                                                            let s = s_cur.clone();
+                                                                                            let mut load_fn = load_fn.clone();
+                                                                                            confirm_delete_row.set(None);
+                                                                                            spawn(async move {
+                                                                                                match c
+                                                                                                    .call(IpcRequest::DbDeleteRow {
+                                                                                                        database: d.clone(),
+                                                                                                        table: t.clone(),
+                                                                                                        pk_matches: pks,
+                                                                                                    })
+                                                                                                    .await
+                                                                                                {
+                                                                                                    Ok(_) => load_fn(d, t, next_page, s),
+                                                                                                    Err(e) => db_notice.set(Some(e.to_string())),
+                                                                                                }
+                                                                                            });
+                                                                                        },
+                                                                                        "Yakin?"
+                                                                                    }
+                                                                                } else {
+                                                                                    button {
+                                                                                        r#type: "button",
+                                                                                        class: "btn-outline-pill btn-sm",
+                                                                                        disabled: !pk_complete,
+                                                                                        onclick: move |_| confirm_delete_row.set(Some(r_idx)),
+                                                                                        "Hapus"
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
@@ -816,14 +934,15 @@ pub fn DatabaseView(
                                         } else {
                                             {
                                                 let scale = (*erd_zoom.read() as f32) / 100.0;
+                                                let scaled_w = schema.canvas_width * scale;
+                                                let scaled_h = schema.canvas_height * scale;
                                                 rsx! {
                                                     div { class: "erd-canvas-wrap",
                                                         div {
                                                             class: "erd-svg-box",
-                                                            style: "transform: scale({scale});",
                                                             svg {
-                                                                width: "{schema.canvas_width}",
-                                                                height: "{schema.canvas_height}",
+                                                                width: "{scaled_w}",
+                                                                height: "{scaled_h}",
                                                                 view_box: "0 0 {schema.canvas_width} {schema.canvas_height}",
                                                                 // FK Bezier relationship curves
                                                                 for (r_idx, rel) in schema.relations.iter().enumerate() {
@@ -832,20 +951,11 @@ pub fn DatabaseView(
                                                                         schema.tables.iter().find(|t| t.name == rel.to_table),
                                                                     ) {
                                                                         {
-                                                                            let f_i = from_node.columns.iter().position(|c| c.name == rel.from_column).unwrap_or(0);
-                                                                            let t_i = to_node.columns.iter().position(|c| c.name == rel.to_column).unwrap_or(0);
-                                                                            let y1 = from_node.y + 38.0 + (f_i as f32) * 24.0 + 12.0;
-                                                                            let y2 = to_node.y + 38.0 + (t_i as f32) * 24.0 + 12.0;
-                                                                            let (x1, x2) = if from_node.x <= to_node.x {
-                                                                                (from_node.x + from_node.width, to_node.x)
-                                                                            } else {
-                                                                                (from_node.x, to_node.x + to_node.width)
-                                                                            };
-                                                                            let mid = (x1 + x2) * 0.5;
+                                                                            let (x1, y1, c1, c2, x2, y2) = erd_edge_geometry(from_node, to_node, rel);
                                                                             rsx! {
                                                                                 g { key: "rel-{r_idx}",
                                                                                     path {
-                                                                                        d: "M {x1} {y1} C {mid} {y1}, {mid} {y2}, {x2} {y2}",
+                                                                                        d: "M {x1} {y1} C {c1} {y1}, {c2} {y2}, {x2} {y2}",
                                                                                         fill: "none",
                                                                                         stroke: "#6B7077",
                                                                                         stroke_width: "1.75",
@@ -890,12 +1000,11 @@ pub fn DatabaseView(
                                                                         for (c_idx, col) in tbl.columns.iter().enumerate() {
                                                                             {
                                                                                 let cy = tbl.y + 38.0 + (c_idx as f32) * 24.0 + 16.0;
-                                                                                let prefix = if col.is_pk {
-                                                                                    "PK · "
-                                                                                } else if col.is_fk {
-                                                                                    "FK · "
-                                                                                } else {
-                                                                                    ""
+                                                                                let prefix = match (col.is_pk, col.is_fk) {
+                                                                                    (true, true) => "PK/FK · ",
+                                                                                    (true, false) => "PK · ",
+                                                                                    (false, true) => "FK · ",
+                                                                                    (false, false) => "",
                                                                                 };
                                                                                 let col_color = if col.is_pk {
                                                                                     "#4ADE80"
@@ -1109,6 +1218,43 @@ pub fn DatabaseView(
                                     }
                                     button {
                                         r#type: "button",
+                                        class: if col.primary_key { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                        onclick: move |_| {
+                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                c.primary_key = !c.primary_key;
+                                                if c.primary_key {
+                                                    c.nullable = false;
+                                                }
+                                            }
+                                        },
+                                        "PK"
+                                    }
+                                    button {
+                                        r#type: "button",
+                                        class: if col.auto_increment { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                        onclick: move |_| {
+                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                c.auto_increment = !c.auto_increment;
+                                                if c.auto_increment {
+                                                    c.primary_key = true;
+                                                    c.nullable = false;
+                                                }
+                                            }
+                                        },
+                                        "AI"
+                                    }
+                                    button {
+                                        r#type: "button",
+                                        class: if col.nullable { "btn-primary-pill btn-sm" } else { "btn-outline-pill btn-sm" },
+                                        onclick: move |_| {
+                                            if let Some(c) = new_table_cols.write().get_mut(idx) {
+                                                c.nullable = !c.nullable;
+                                            }
+                                        },
+                                        "NULL"
+                                    }
+                                    button {
+                                        r#type: "button",
                                         class: "btn-outline-pill btn-sm",
                                         onclick: move |_| {
                                             let mut list = new_table_cols.write();
@@ -1155,6 +1301,22 @@ pub fn DatabaseView(
                                             Ok(_) => {
                                                 new_table_open.set(false);
                                                 new_table_name.set(String::new());
+                                                new_table_cols.set(vec![
+                                                    CreateColumnDraft {
+                                                        name: "id".into(),
+                                                        data_type: "BIGINT UNSIGNED".into(),
+                                                        nullable: false,
+                                                        primary_key: true,
+                                                        auto_increment: true,
+                                                    },
+                                                    CreateColumnDraft {
+                                                        name: "nama".into(),
+                                                        data_type: "VARCHAR(120)".into(),
+                                                        nullable: false,
+                                                        primary_key: false,
+                                                        auto_increment: false,
+                                                    },
+                                                ]);
                                                 db_notice.set(Some(format!("Tabel `{tbl}` berhasil dibuat.")));
                                                 sel_fn(db);
                                             }
@@ -1272,6 +1434,7 @@ pub fn DatabaseView(
                                 r#type: "button",
                                 class: "btn-primary-pill btn-sm mt-3",
                                 style: "align-self: flex-start;",
+                                disabled: *is_transferring.read(),
                                 onclick: move |_| {
                                     let Some(db) = selected_db.read().clone() else {
                                         db_notice.set(Some("Pilih database tujuan dulu di sidebar kiri.".into()));
@@ -1280,6 +1443,7 @@ pub fn DatabaseView(
                                     let sql_path = PathBuf::from(import_path_input.read().trim());
                                     let c = c_import_sql.clone();
                                     let mut sel_fn = sel_import_sql.clone();
+                                    is_transferring.set(true);
                                     spawn(async move {
                                         match c.call(IpcRequest::DbImportSqlDump { database: db.clone(), sql_path }).await {
                                             Ok(_) => {
@@ -1289,10 +1453,11 @@ pub fn DatabaseView(
                                             }
                                             Err(e) => db_notice.set(Some(e.to_string())),
                                         }
+                                        is_transferring.set(false);
                                     });
                                 },
                                 IconSliders { size: 12 }
-                                span { "Jalankan Import .sql" }
+                                span { if *is_transferring.read() { "Mengimpor..." } else { "Jalankan Import .sql" } }
                             }
                         }
 
@@ -1307,6 +1472,7 @@ pub fn DatabaseView(
                                 r#type: "button",
                                 class: "btn-outline-pill btn-sm mt-3",
                                 style: "align-self: flex-start;",
+                                disabled: *is_transferring.read(),
                                 onclick: move |_| {
                                     let Some(db) = selected_db.read().clone() else {
                                         db_notice.set(Some("Pilih database yang mau di-export dulu.".into()));
@@ -1314,6 +1480,7 @@ pub fn DatabaseView(
                                     };
                                     let dest_path = PathBuf::from(export_path_input.read().trim());
                                     let c = c_export_sql.clone();
+                                    is_transferring.set(true);
                                     spawn(async move {
                                         match c.call(IpcRequest::DbExportSqlDump { database: db, dest_path }).await {
                                             Ok(IpcResponse::ExportedPath(p)) => {
@@ -1323,10 +1490,87 @@ pub fn DatabaseView(
                                             Ok(_) => {}
                                             Err(e) => db_notice.set(Some(e.to_string())),
                                         }
+                                        is_transferring.set(false);
                                     });
                                 },
                                 IconDownload { size: 12 }
-                                span { "Export .sql" }
+                                span { if *is_transferring.read() { "Mengekspor..." } else { "Export .sql" } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Modal: Edit Row (Update by Primary Key)
+            if *edit_row_open.read() {
+                div { class: "drawer-backdrop",
+                    div { class: "modal-card",
+                        div { class: "card-head",
+                            h2 { class: "card-title", "Edit Baris Data" }
+                            button {
+                                r#type: "button",
+                                class: "btn-outline-pill btn-sm",
+                                onclick: move |_| edit_row_open.set(false),
+                                "Tutup"
+                            }
+                        }
+                        div { class: "mt-3",
+                            for (idx, (col_name, val)) in edit_row_values.read().iter().cloned().enumerate() {
+                                div { key: "ed-{idx}", class: "form-field mt-2",
+                                    label { class: "form-label", "{col_name}" }
+                                    input {
+                                        class: "velox-input",
+                                        value: "{val}",
+                                        oninput: move |e| {
+                                            if let Some(pair) = edit_row_values.write().get_mut(idx) {
+                                                pair.1 = e.value();
+                                            }
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "row-actions mt-4",
+                            button {
+                                r#type: "button",
+                                class: "btn-primary-pill",
+                                onclick: move |_| {
+                                    let (Some(db), Some(tbl)) = (
+                                        selected_db.read().clone(),
+                                        selected_table.read().clone(),
+                                    ) else {
+                                        return;
+                                    };
+                                    let pks = edit_row_pks.read().clone();
+                                    let edits: Vec<(String, Option<String>)> = edit_row_values
+                                        .read()
+                                        .iter()
+                                        .map(|(k, v)| (k.clone(), Some(v.clone())))
+                                        .collect();
+                                    let p_cur = *page_num.read();
+                                    let s_cur = sort_col.read().clone();
+                                    let c = c_update_row.clone();
+                                    let mut load_fn = load_after_edit.clone();
+                                    spawn(async move {
+                                        match c
+                                            .call(IpcRequest::DbUpdateRow {
+                                                database: db.clone(),
+                                                table: tbl.clone(),
+                                                edits,
+                                                pk_matches: pks,
+                                            })
+                                            .await
+                                        {
+                                            Ok(_) => {
+                                                edit_row_open.set(false);
+                                                db_notice.set(Some("Baris berhasil diperbarui.".into()));
+                                                load_fn(db, tbl, p_cur, s_cur);
+                                            }
+                                            Err(e) => db_notice.set(Some(e.to_string())),
+                                        }
+                                    });
+                                },
+                                "Simpan Perubahan"
                             }
                         }
                     }

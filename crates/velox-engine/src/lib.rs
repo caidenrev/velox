@@ -567,7 +567,6 @@ impl VeloxEngine {
         ));
 
         if self.is_runtime_installed(RuntimeKind::Php) {
-            let _ = runtimes::ConfigTemplates::ensure_or_patch_php_ini(&self.paths, next_port);
             if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
                 let php_fcgi_port = self
                     .settings
@@ -578,8 +577,33 @@ impl VeloxEngine {
                     .supervisor
                     .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
                     .await;
-                let _ = start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, next_port)
-                    .await;
+                match start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, next_port)
+                    .await
+                {
+                    Ok(_pid) => {
+                        if let Ok(mut guard) = self.php_fcgi_addr.write() {
+                            *guard = Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)));
+                        }
+                    }
+                    Err(e) => {
+                        if let Ok(mut guard) = self.php_fcgi_addr.write() {
+                            *guard = None;
+                        }
+                        self.log_hub.push(LogEntry::now(
+                            ServiceId::PhpFastCgi,
+                            true,
+                            format!("Gagal restart PHP FastCGI setelah shift port MySQL: {e}"),
+                        ));
+                    }
+                }
+            } else if let Err(e) =
+                runtimes::ConfigTemplates::ensure_or_patch_php_ini(&self.paths, next_port)
+            {
+                self.log_hub.push(LogEntry::now(
+                    ServiceId::PhpFastCgi,
+                    true,
+                    format!("Gagal memperbarui mysqli.default_port di php.ini: {e}"),
+                ));
             }
         }
 

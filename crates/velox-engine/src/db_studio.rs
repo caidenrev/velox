@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -13,6 +14,7 @@ use crate::error::EngineError;
 use crate::runtimes::MariaDbManager;
 
 pub const MAX_RAW_SQL_ROWS: usize = 500;
+const MAX_CELL_PREVIEW_BYTES: usize = 16 * 1024;
 const SQL_CMD_TIMEOUT: Duration = Duration::from_secs(20);
 const DUMP_CMD_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -143,13 +145,27 @@ impl IdentifierGuard {
         Ok(())
     }
 
+    pub fn validate_cli_db_name(name: &str) -> Result<(), EngineError> {
+        if name.is_empty() || name.len() > 64 {
+            return Err(EngineError::Runtime(
+                "Nama database harus 1–64 karakter.".into(),
+            ));
+        }
+        if name.starts_with('-') || name.chars().any(char::is_control) {
+            return Err(EngineError::Runtime(
+                "Nama database tidak boleh diawali '-' atau mengandung karakter kontrol.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn quote_ident(ident: &str) -> Result<String, EngineError> {
         if ident.is_empty() || ident.len() > 128 {
             return Err(EngineError::Runtime(
                 "Identifier SQL tidak boleh kosong atau lebih dari 128 karakter.".into(),
             ));
         }
-        if ident.chars().any(|c| (c as u32) < 0x20) {
+        if ident.chars().any(char::is_control) {
             return Err(EngineError::Runtime(
                 "Identifier SQL mengandung karakter kontrol tidak valid.".into(),
             ));
@@ -205,16 +221,36 @@ impl DbStudio {
         })
     }
 
+    fn format_mysql_error(stderr: &str, port: u16, fallback: String) -> EngineError {
+        let trimmed = stderr.trim();
+        if trimmed.contains("Can't connect") || trimmed.contains("refused") {
+            return EngineError::Runtime(format!(
+                "Tidak bisa terhubung ke MySQL di port :{port} — nyalakan service MySQL dulu di Control Panel."
+            ));
+        }
+        EngineError::Runtime(if trimmed.is_empty() {
+            fallback
+        } else {
+            trimmed.to_string()
+        })
+    }
+
     async fn run_tsv_query(
         paths: &VeloxPaths,
         port: u16,
         database: Option<&str>,
         sql: &str,
     ) -> Result<(Vec<String>, Vec<Vec<Option<String>>>), EngineError> {
+        if let Some(db) = database {
+            IdentifierGuard::validate_cli_db_name(db)?;
+        }
         let client = Self::resolve_mysql_client(paths)?;
         let mut cmd = Command::new(&client);
         cmd.kill_on_drop(true)
             .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .args([
                 "-u",
                 "root",
@@ -223,31 +259,31 @@ impl DbStudio {
                 &format!("--port={port}"),
                 "--default-character-set=utf8mb4",
                 "--batch",
-                "--raw",
             ]);
         if let Some(db) = database {
-            cmd.arg(db);
+            cmd.arg(format!("--database={db}"));
         }
-        cmd.arg("-e").arg(sql);
 
-        let output = tokio::time::timeout(SQL_CMD_TIMEOUT, cmd.output())
+        let mut child = cmd.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(sql.as_bytes()).await?;
+            stdin.write_all(b"\n").await?;
+            stdin.shutdown().await?;
+        }
+
+        let output = tokio::time::timeout(SQL_CMD_TIMEOUT, child.wait_with_output())
             .await
             .map_err(|_| {
                 EngineError::Runtime("Query MySQL melebihi batas waktu (timeout 20 detik).".into())
             })??;
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if stderr.contains("Can't connect") || stderr.contains("refused") {
-                return Err(EngineError::Runtime(format!(
-                    "Tidak bisa terhubung ke MySQL di port :{port} — nyalakan service MySQL dulu di Control Panel."
-                )));
-            }
-            return Err(EngineError::Runtime(if stderr.is_empty() {
-                format!("Query MySQL gagal ({})", output.status)
-            } else {
-                stderr
-            }));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(Self::format_mysql_error(
+                &stderr,
+                port,
+                format!("Query MySQL gagal ({})", output.status),
+            ));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -514,7 +550,7 @@ impl DbStudio {
             database: db_name.to_string(),
             table: table.to_string(),
             columns,
-            rows,
+            rows: cap_rows_cell_sizes(rows),
             page,
             page_size: clamped_size,
             total_rows,
@@ -637,7 +673,7 @@ impl DbStudio {
 
         Ok(RawSqlOutcome {
             columns,
-            rows,
+            rows: cap_rows_cell_sizes(rows),
             elapsed_ms,
             truncated,
             message,
@@ -664,7 +700,7 @@ impl DbStudio {
         let fk_sql = format!(
             "SELECT CONSTRAINT_NAME, TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
              FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE \
-             WHERE TABLE_SCHEMA = {db_lit} AND REFERENCED_TABLE_NAME IS NOT NULL \
+             WHERE TABLE_SCHEMA = {db_lit} AND REFERENCED_TABLE_SCHEMA = {db_lit} AND REFERENCED_TABLE_NAME IS NOT NULL \
              ORDER BY TABLE_NAME, COLUMN_NAME;"
         );
         let (_, fk_rows) = Self::run_tsv_query(paths, port, None, &fk_sql).await?;
@@ -735,6 +771,7 @@ impl DbStudio {
         db_name: &str,
         sql_file: &Path,
     ) -> Result<(), EngineError> {
+        IdentifierGuard::validate_cli_db_name(db_name)?;
         if !sql_file.is_file() {
             return Err(EngineError::Runtime(format!(
                 "File SQL tidak ditemukan: {}",
@@ -748,7 +785,7 @@ impl DbStudio {
         cmd.kill_on_drop(true)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::from(file))
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .args([
                 "-u",
@@ -757,7 +794,7 @@ impl DbStudio {
                 "--host=127.0.0.1",
                 &format!("--port={port}"),
                 "--default-character-set=utf8mb4",
-                db_name,
+                &format!("--database={db_name}"),
             ]);
 
         let output = tokio::time::timeout(DUMP_CMD_TIMEOUT, cmd.output())
@@ -765,28 +802,30 @@ impl DbStudio {
             .map_err(|_| EngineError::Runtime("Import .sql timeout (>180 detik).".into()))??;
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(EngineError::Runtime(if stderr.is_empty() {
-                format!("Import .sql gagal ({})", output.status)
-            } else {
-                stderr
-            }));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(Self::format_mysql_error(
+                &stderr,
+                port,
+                format!("Import .sql gagal ({})", output.status),
+            ));
         }
         Ok(())
     }
 
-    /// Streams `mariadb-dump.exe` output directly to `dest_file` on disk.
+    /// Streams `mariadb-dump.exe` output atomically via a temp file to `dest_file` on disk.
     pub async fn export_sql_file(
         paths: &VeloxPaths,
         port: u16,
         db_name: &str,
         dest_file: &Path,
     ) -> Result<PathBuf, EngineError> {
+        IdentifierGuard::validate_cli_db_name(db_name)?;
         if let Some(parent) = dest_file.parent() {
             fs::create_dir_all(parent)?;
         }
         let dump_exe = Self::resolve_mysqldump(paths)?;
-        let out_file = File::create(dest_file)?;
+        let tmp_file = dest_file.with_extension("sql.tmp");
+        let out_file = File::create(&tmp_file)?;
 
         let mut cmd = Command::new(&dump_exe);
         cmd.kill_on_drop(true)
@@ -804,21 +843,34 @@ impl DbStudio {
                 "--single-transaction",
                 "--routines",
                 "--triggers",
+                "--",
                 db_name,
             ]);
 
-        let output = tokio::time::timeout(DUMP_CMD_TIMEOUT, cmd.output())
-            .await
-            .map_err(|_| EngineError::Runtime("Export .sql timeout (>180 detik).".into()))??;
+        let output = match tokio::time::timeout(DUMP_CMD_TIMEOUT, cmd.output()).await {
+            Ok(Ok(o)) => o,
+            Ok(Err(e)) => {
+                let _ = fs::remove_file(&tmp_file);
+                return Err(e.into());
+            }
+            Err(_) => {
+                let _ = fs::remove_file(&tmp_file);
+                return Err(EngineError::Runtime(
+                    "Export .sql timeout (>180 detik).".into(),
+                ));
+            }
+        };
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(EngineError::Runtime(if stderr.is_empty() {
-                format!("Export .sql gagal ({})", output.status)
-            } else {
-                stderr
-            }));
+            let _ = fs::remove_file(&tmp_file);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(Self::format_mysql_error(
+                &stderr,
+                port,
+                format!("Export .sql gagal ({})", output.status),
+            ));
         }
+        fs::rename(&tmp_file, dest_file)?;
         Ok(dest_file.to_path_buf())
     }
 }
@@ -859,7 +911,8 @@ pub fn layout_erd_schema(
     }
 
     let used_cols = nodes.len().min(COLS_PER_ROW).max(1) as f32;
-    let canvas_width = (MARGIN * 2.0 + used_cols * CARD_W + (used_cols - 1.0) * GAP_X).max(760.0);
+    let canvas_width =
+        (MARGIN * 2.0 + used_cols * CARD_W + (used_cols - 1.0) * GAP_X + 56.0).max(760.0);
     let max_y = col_y.iter().copied().fold(360.0_f32, f32::max);
     let canvas_height = (max_y + MARGIN).max(420.0);
 
@@ -870,6 +923,46 @@ pub fn layout_erd_schema(
         canvas_width,
         canvas_height,
     }
+}
+
+/// Computes `(x1, y1, c1, c2, x2, y2)` Bezier coordinates for an ERD FK connector,
+/// routing self-referencing and same-column edges cleanly around the right side of cards.
+pub fn erd_edge_geometry(
+    from_node: &ErdTableNode,
+    to_node: &ErdTableNode,
+    rel: &ErdRelation,
+) -> (f32, f32, f32, f32, f32, f32) {
+    let from_idx = from_node
+        .columns
+        .iter()
+        .position(|c| c.name == rel.from_column)
+        .unwrap_or(0);
+    let to_idx = to_node
+        .columns
+        .iter()
+        .position(|c| c.name == rel.to_column)
+        .unwrap_or(0);
+
+    let y1 = from_node.y + 38.0 + (from_idx as f32) * 24.0 + 12.0;
+    let y2 = to_node.y + 38.0 + (to_idx as f32) * 24.0 + 12.0;
+
+    let (x1, x2, c1, c2) = if from_node.name == to_node.name || (from_node.x - to_node.x).abs() < 1.0
+    {
+        let sx = from_node.x + from_node.width;
+        let tx = to_node.x + to_node.width;
+        (sx, tx, sx + 48.0, tx + 48.0)
+    } else if from_node.x < to_node.x {
+        let sx = from_node.x + from_node.width;
+        let tx = to_node.x;
+        let mid = (sx + tx) * 0.5;
+        (sx, tx, mid, mid)
+    } else {
+        let sx = from_node.x;
+        let tx = to_node.x + to_node.width;
+        let mid = (sx + tx) * 0.5;
+        (sx, tx, mid, mid)
+    };
+    (x1, y1, c1, c2, x2, y2)
 }
 
 /// Renders a standalone Monochrome Bento `.svg` ERD file suitable for coursework reports & docs.
@@ -888,30 +981,7 @@ pub fn render_erd_to_standalone_svg(schema: &ErdSchema) -> String {
             schema.tables.iter().find(|t| t.name == rel.from_table),
             schema.tables.iter().find(|t| t.name == rel.to_table),
         ) {
-            let from_idx = from_node
-                .columns
-                .iter()
-                .position(|c| c.name == rel.from_column)
-                .unwrap_or(0);
-            let to_idx = to_node
-                .columns
-                .iter()
-                .position(|c| c.name == rel.to_column)
-                .unwrap_or(0);
-
-            let y1 = from_node.y + 38.0 + (from_idx as f32) * 24.0 + 12.0;
-            let y2 = to_node.y + 38.0 + (to_idx as f32) * 24.0 + 12.0;
-            let (x1, x2, c1, c2) = if from_node.x <= to_node.x {
-                let sx = from_node.x + from_node.width;
-                let tx = to_node.x;
-                let mid = (sx + tx) * 0.5;
-                (sx, tx, mid, mid)
-            } else {
-                let sx = from_node.x;
-                let tx = to_node.x + to_node.width;
-                let mid = (sx + tx) * 0.5;
-                (sx, tx, mid, mid)
-            };
+            let (x1, y1, c1, c2, x2, y2) = erd_edge_geometry(from_node, to_node, rel);
             svg.push_str(&format!(
                 "<path d=\"M {x1} {y1} C {c1} {y1}, {c2} {y2}, {x2} {y2}\" fill=\"none\" stroke=\"#5C6068\" stroke-width=\"1.75\"/>\n\
                  <circle cx=\"{x1}\" cy=\"{y1}\" r=\"3.5\" fill=\"#141517\"/>\n\
@@ -937,12 +1007,11 @@ pub fn render_erd_to_standalone_svg(schema: &ErdSchema) -> String {
 
         for (i, col) in tbl.columns.iter().enumerate() {
             let cy = tbl.y + 38.0 + (i as f32) * 24.0 + 16.0;
-            let badge = if col.is_pk {
-                "PK "
-            } else if col.is_fk {
-                "FK "
-            } else {
-                ""
+            let badge = match (col.is_pk, col.is_fk) {
+                (true, true) => "PK/FK ",
+                (true, false) => "PK ",
+                (false, true) => "FK ",
+                (false, false) => "",
             };
             svg.push_str(&format!(
                 "<text x=\"{lx}\" y=\"{cy}\" fill=\"#141517\" font-size=\"11.5\">{badge}{cname}</text>\n\
@@ -960,26 +1029,170 @@ pub fn render_erd_to_standalone_svg(schema: &ErdSchema) -> String {
 }
 
 fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
+
+const ALLOWED_SQL_BASE_TYPES: &[&str] = &[
+    "TINYINT",
+    "SMALLINT",
+    "MEDIUMINT",
+    "INT",
+    "INTEGER",
+    "BIGINT",
+    "DECIMAL",
+    "NUMERIC",
+    "FLOAT",
+    "DOUBLE",
+    "BIT",
+    "BOOLEAN",
+    "BOOL",
+    "CHAR",
+    "VARCHAR",
+    "BINARY",
+    "VARBINARY",
+    "TINYBLOB",
+    "BLOB",
+    "MEDIUMBLOB",
+    "LONGBLOB",
+    "TINYTEXT",
+    "TEXT",
+    "MEDIUMTEXT",
+    "LONGTEXT",
+    "DATE",
+    "DATETIME",
+    "TIMESTAMP",
+    "TIME",
+    "YEAR",
+    "JSON",
+    "UUID",
+];
 
 fn sanitize_sql_type(raw: &str) -> Result<String, EngineError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
         return Err(EngineError::Runtime("Tipe data kolom tidak valid.".into()));
     }
-    if !trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '(' | ')' | ',' | ' ' | '_'))
-    {
+
+    // Parse: BASE_TYPE [ ( digits [, digits] ) ] [ UNSIGNED | ZEROFILL ]*
+    let (base_and_args, rest_after_args) = if let Some(open_idx) = trimmed.find('(') {
+        let close_idx = trimmed.find(')').ok_or_else(|| {
+            EngineError::Runtime(format!("Tipe data kolom tidak valid: {trimmed}"))
+        })?;
+        if close_idx < open_idx {
+            return Err(EngineError::Runtime(format!(
+                "Tipe data kolom tidak valid: {trimmed}"
+            )));
+        }
+        let base = trimmed[..open_idx].trim();
+        let inner = trimmed[open_idx + 1..close_idx].trim();
+        let after = trimmed[close_idx + 1..].trim();
+
+        let dims: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if dims.is_empty()
+            || dims.len() > 2
+            || !dims
+                .iter()
+                .all(|d| !d.is_empty() && d.len() <= 5 && d.chars().all(|c| c.is_ascii_digit()))
+        {
+            return Err(EngineError::Runtime(format!(
+                "Parameter ukuran tipe data tidak valid: {trimmed}"
+            )));
+        }
+        ((base, Some(dims.join(","))), after)
+    } else {
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let base = parts.next().unwrap_or("").trim();
+        let after = parts.next().unwrap_or("").trim();
+        ((base, None), after)
+    };
+
+    let base_upper = base_and_args.0.to_ascii_uppercase();
+    if !ALLOWED_SQL_BASE_TYPES.contains(&base_upper.as_str()) {
         return Err(EngineError::Runtime(format!(
-            "Tipe data kolom mengandung karakter terlarang: {trimmed}"
+            "Tipe data SQL tidak didukung: {}",
+            base_and_args.0
         )));
     }
-    Ok(trimmed.to_string())
+
+    let mut modifiers = Vec::new();
+    for tok in rest_after_args.split_whitespace() {
+        let up = tok.to_ascii_uppercase();
+        if matches!(up.as_str(), "UNSIGNED" | "ZEROFILL") {
+            modifiers.push(up);
+        } else {
+            return Err(EngineError::Runtime(format!(
+                "Modifier tipe data tidak diizinkan: {tok}"
+            )));
+        }
+    }
+
+    let mut normalized = match base_and_args.1 {
+        Some(args) => format!("{base_upper}({args})"),
+        None => base_upper,
+    };
+    if !modifiers.is_empty() {
+        normalized.push(' ');
+        normalized.push_str(&modifiers.join(" "));
+    }
+    Ok(normalized)
+}
+
+fn unescape_mysql_batch_cell(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    let mut chars = cell.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('0') => out.push('\0'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn cap_rows_cell_sizes(rows: Vec<Vec<Option<String>>>) -> Vec<Vec<Option<String>>> {
+    rows.into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|cell| {
+                    cell.map(|s| {
+                        if s.len() <= MAX_CELL_PREVIEW_BYTES {
+                            s
+                        } else {
+                            let mut end = MAX_CELL_PREVIEW_BYTES;
+                            while end > 0 && !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            format!("{}… [truncated]", &s[..end])
+                        }
+                    })
+                })
+                .collect()
+        })
+        .collect()
 }
 
 pub fn parse_mysql_tsv(raw: &str) -> (Vec<String>, Vec<Vec<Option<String>>>) {
@@ -987,10 +1200,13 @@ pub fn parse_mysql_tsv(raw: &str) -> (Vec<String>, Vec<Vec<Option<String>>>) {
     let Some(header_line) = lines.next() else {
         return (Vec::new(), Vec::new());
     };
-    let columns: Vec<String> = header_line.split('\t').map(str::to_string).collect();
+    let columns: Vec<String> = header_line
+        .split('\t')
+        .map(unescape_mysql_batch_cell)
+        .collect();
     let mut rows = Vec::new();
     for line in lines {
-        if line.is_empty() {
+        if line.is_empty() && columns.len() > 1 {
             continue;
         }
         let cells: Vec<Option<String>> = line
@@ -999,7 +1215,7 @@ pub fn parse_mysql_tsv(raw: &str) -> (Vec<String>, Vec<Vec<Option<String>>>) {
                 if cell == "\\N" || cell == "NULL" {
                     None
                 } else {
-                    Some(cell.to_string())
+                    Some(unescape_mysql_batch_cell(cell))
                 }
             })
             .collect();
@@ -1113,5 +1329,84 @@ mod tests {
         assert!(svg.contains("<svg"));
         assert!(svg.contains("pengajuan"));
         assert!(svg.contains("<path d=\"M "));
+    }
+
+    #[test]
+    fn blocks_ddl_and_cli_flag_injection_and_unescapes_batch_tsv_safely() {
+        // Strict SQL type allowlist blocks DDL injection
+        assert_eq!(sanitize_sql_type("varchar(120)").unwrap(), "VARCHAR(120)");
+        assert_eq!(
+            sanitize_sql_type("decimal(10, 2) unsigned").unwrap(),
+            "DECIMAL(10,2) UNSIGNED"
+        );
+        assert!(sanitize_sql_type("INT, injected INT").is_err());
+        assert!(sanitize_sql_type("INT) ENGINE=InnoDB AS SELECT 1").is_err());
+        assert!(sanitize_sql_type("EVILTYPE(5)").is_err());
+
+        // CLI flag injection guard
+        assert!(IdentifierGuard::validate_cli_db_name("--init-command=SELECT 1").is_err());
+        assert!(IdentifierGuard::validate_cli_db_name("ok_db").is_ok());
+
+        // Batch TSV unescaping preserves literal newlines, tabs, backslashes, and \\N
+        let batch_tsv = "id\tnotes\n1\tline1\\nline2\\tcol\\N\n2\t\\\\N\n3\t\\N\n";
+        let (cols, rows) = parse_mysql_tsv(batch_tsv);
+        assert_eq!(cols, vec!["id", "notes"]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[0][1].as_deref(),
+            Some("line1\nline2\tcol\\N")
+        );
+        assert_eq!(rows[1][1].as_deref(), Some("\\N"));
+        assert_eq!(rows[2][1], None);
+
+        // Single-column empty string row is preserved
+        let single_col = "label\n\nhello\n";
+        let (scols, srows) = parse_mysql_tsv(single_col);
+        assert_eq!(scols, vec!["label"]);
+        assert_eq!(srows.len(), 2);
+        assert_eq!(srows[0][0].as_deref(), Some(""));
+        assert_eq!(srows[1][0].as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn erd_routes_self_referencing_fk_out_right_edge_and_renders_pk_fk_badge() {
+        let schema = layout_erd_schema(
+            "org_db",
+            vec![(
+                "employees".into(),
+                vec![
+                    ErdColumn {
+                        name: "id".into(),
+                        data_type: "bigint".into(),
+                        is_pk: true,
+                        is_fk: true,
+                        nullable: false,
+                    },
+                    ErdColumn {
+                        name: "manager_id".into(),
+                        data_type: "bigint".into(),
+                        is_pk: false,
+                        is_fk: true,
+                        nullable: true,
+                    },
+                ],
+            )],
+            vec![ErdRelation {
+                constraint_name: "fk_mgr".into(),
+                from_table: "employees".into(),
+                from_column: "manager_id".into(),
+                to_table: "employees".into(),
+                to_column: "id".into(),
+            }],
+        );
+        let node = &schema.tables[0];
+        let (x1, _y1, c1, c2, x2, _y2) = erd_edge_geometry(node, node, &schema.relations[0]);
+        assert!((x1 - (node.x + node.width)).abs() < 0.1);
+        assert!((x2 - (node.x + node.width)).abs() < 0.1);
+        assert!(c1 > x1 && c2 > x2);
+
+        let svg = render_erd_to_standalone_svg(&schema);
+        assert!(svg.contains("PK/FK id"));
+        assert_eq!(escape_xml("a'b<\x07c"), "a&apos;b&lt;c");
     }
 }

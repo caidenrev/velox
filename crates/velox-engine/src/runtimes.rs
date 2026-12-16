@@ -399,7 +399,7 @@ impl ConfigTemplates {
                 "\"{}\"",
                 normalize_ini_path(&paths.logs_dir.join("php-error.log"))
             );
-            let mut patched = patch_ini_keys(
+            let patched = patch_ini_keys(
                 &existing,
                 &[
                     ("error_log", &err_log, true),
@@ -407,19 +407,48 @@ impl ConfigTemplates {
                     ("mysqli.default_port", &port_str, true),
                 ],
             );
-            if !patched
-                .lines()
-                .any(|l| l.trim_start().starts_with("mysqli.default_port"))
-            {
-                patched.push_str(&format!("mysqli.default_port = {port_str}\n"));
-            }
-            patched
+            ensure_php_ini_key(&patched, "mysqli.default_port", &port_str)
         } else {
             Self::render_php_ini(paths, mariadb_port)
         };
         write_synced(&ini_path, body.as_bytes())?;
         Ok(ini_path)
     }
+}
+
+fn ensure_php_ini_key(ini: &str, target_key: &str, value: &str) -> String {
+    let exists = ini.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty()
+            || trimmed.starts_with(';')
+            || trimmed.starts_with('#')
+            || trimmed.starts_with('[')
+        {
+            return false;
+        }
+        trimmed
+            .split_once('=')
+            .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(target_key))
+    });
+    if exists {
+        return ini.to_string();
+    }
+
+    let directive = format!("{target_key} = {value}\n");
+    let mut out = String::with_capacity(ini.len() + directive.len());
+    let mut inserted = false;
+    for line in ini.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if !inserted && line.trim().eq_ignore_ascii_case("[PHP]") {
+            out.push_str(&directive);
+            inserted = true;
+        }
+    }
+    if !inserted {
+        return format!("{directive}{out}");
+    }
+    out
 }
 
 fn patch_ini_keys(existing: &str, overrides: &[(&str, &str, bool)]) -> String {
