@@ -223,28 +223,77 @@ pub fn TopHeader(
         }
     };
 
-    // Measure active top-nav pill and glide the sliding capsule smoothly on tab change & resize
+    // Bind MutationObserver + ResizeObserver + font-load sync so the sliding capsule ALWAYS glides
+    // smoothly whenever Dioxus updates .nav-pill-active, badges, font metrics, or window size.
     use_effect(move || {
-        let _tab = active_tab;
-        let _conflicts = conflict_count;
         let _ = document::eval(
             r#"
             (function() {
-                function syncCapsule() {
-                    var nav = document.getElementById('velox-top-nav');
-                    var cap = document.getElementById('velox-nav-capsule');
-                    if (!nav || !cap) return;
-                    var active = nav.querySelector('.nav-pill-active');
-                    if (!active) { cap.style.opacity = '0'; return; }
-                    nav.classList.add('nav-capsule-ready');
-                    cap.style.width = active.offsetWidth + 'px';
-                    cap.style.transform = 'translateX(' + active.offsetLeft + 'px)';
-                    cap.style.opacity = '1';
+                var nav = document.getElementById('velox-top-nav');
+                var cap = document.getElementById('velox-nav-capsule');
+                if (!nav || !cap) return;
+
+                function syncCapsule(instant) {
+                    var n = document.getElementById('velox-top-nav');
+                    var c = document.getElementById('velox-nav-capsule');
+                    if (!n || !c) return;
+                    var active = n.querySelector('.nav-pill-active');
+                    if (!active) {
+                        c.style.opacity = '0';
+                        return;
+                    }
+                    if (instant) {
+                        var prevTrans = c.style.transition;
+                        c.style.transition = 'none';
+                        n.classList.add('nav-capsule-ready');
+                        c.style.width = active.offsetWidth + 'px';
+                        c.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+                        c.style.opacity = '1';
+                        void c.offsetWidth;
+                        c.style.transition = prevTrans || '';
+                    } else {
+                        n.classList.add('nav-capsule-ready');
+                        c.style.width = active.offsetWidth + 'px';
+                        c.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+                        c.style.opacity = '1';
+                    }
                 }
-                requestAnimationFrame(syncCapsule);
+
+                window.__veloxSyncNavCapsule = syncCapsule;
+                requestAnimationFrame(function() { syncCapsule(true); });
+
+                if (nav.dataset.veloxCapsuleObserved !== '1') {
+                    nav.dataset.veloxCapsuleObserved = '1';
+
+                    var mo = new MutationObserver(function() {
+                        requestAnimationFrame(function() { syncCapsule(false); });
+                    });
+                    mo.observe(nav, {
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ['class'],
+                        childList: true,
+                    });
+
+                    if (window.ResizeObserver) {
+                        var ro = new ResizeObserver(function() {
+                            requestAnimationFrame(function() { syncCapsule(false); });
+                        });
+                        ro.observe(nav);
+                    }
+
+                    if (document.fonts && document.fonts.ready) {
+                        document.fonts.ready.then(function() {
+                            requestAnimationFrame(function() { syncCapsule(true); });
+                        });
+                    }
+                }
+
                 if (!window.__veloxNavResizeBound) {
                     window.__veloxNavResizeBound = true;
-                    window.addEventListener('resize', syncCapsule);
+                    window.addEventListener('resize', function() {
+                        if (window.__veloxSyncNavCapsule) window.__veloxSyncNavCapsule(false);
+                    });
                 }
             })();
             "#,
