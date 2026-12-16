@@ -12,6 +12,7 @@ pub fn FloatingRail(
     on_select_tab: EventHandler<ActiveTab>,
     on_open_www: EventHandler<()>,
     on_toggle_runtimes: EventHandler<()>,
+    on_open_guide: EventHandler<()>,
     on_toggle_theme: EventHandler<()>,
 ) -> Element {
     let cp_cls = if active_tab == ActiveTab::Dashboard && !runtimes_open {
@@ -157,6 +158,26 @@ pub fn FloatingRail(
             }
 
             div { class: "rail-divider" }
+
+            button {
+                r#type: "button",
+                title: "Panduan Penggunaan Velox",
+                aria_label: "Panduan Penggunaan",
+                class: "rail-btn",
+                onclick: move |_| on_open_guide.call(()),
+                svg {
+                    class: "icon-17",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "1.9",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                    circle { cx: "12", cy: "12", r: "10" }
+                    path { d: "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" }
+                    line { x1: "12", x2: "12.01", y1: "17", y2: "17" }
+                }
+            }
 
             button {
                 id: "velox-theme-toggle",
@@ -417,6 +438,189 @@ pub fn TopHeader(
                     } else {
                         IconPlay { size: 12 }
                         span { "Start All" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct GuideStepInfo {
+    badge: &'static str,
+    title: &'static str,
+    summary: &'static str,
+    tips: &'static [&'static str],
+    tab: ActiveTab,
+}
+
+const GUIDE_STEPS: &[GuideStepInfo] = &[
+    GuideStepInfo {
+        badge: "01 · MULAI CEPAT",
+        title: "Nyalakan Web Server & MySQL dalam 1 Klik",
+        summary: "Klik tombol Start All di pojok kanan atas untuk menyalakan Web Server (Rust + PHP) dan MySQL (MariaDB) secara bersamaan.",
+        tips: &[
+            "Pantau status service, penyimpanan www, dan Live Console Log langsung di Control Panel.",
+            "Tutup jendela (X) kapan saja agar server tetap jalan hemat RAM di System Tray Windows.",
+            "Klik ikon Bulan / Matahari di rail kiri untuk ganti tema Light & Dark Mode.",
+        ],
+        tab: ActiveTab::Dashboard,
+    },
+    GuideStepInfo {
+        badge: "02 · MULTI-PHP SWITCHER",
+        title: "Ganti Versi PHP (8.1 / 8.2 / 8.3 / 8.4)",
+        summary: "Punya project kuliah lama dan project Laravel terbaru sekaligus? Switch versi PHP portable dalam 1 klik tanpa install ulang.",
+        tips: &[
+            "Klik ikon Runtimes (slider) di rail sebelah kiri untuk membuka Runtime Manager.",
+            "Pilih versi PHP 8.1, 8.2, 8.3, atau 8.4 lalu klik Install dan Aktifkan.",
+            "File php.ini dan port MySQL (mysqli.default_port) otomatis tersinkron.",
+        ],
+        tab: ActiveTab::Dashboard,
+    },
+    GuideStepInfo {
+        badge: "03 · PROJECTS & SHARE URL",
+        title: "Buat Project 1-Klik, Domain *.test & Share ke HP",
+        summary: "Buat project PHP Polos, Laravel, Next.js, atau React + Vite lengkap dengan database otomatis dan domain lokal https://nama.test.",
+        tips: &[
+            "Klik + Create New Project di tab Projects untuk setup folder C:\\velox\\www + DB + .env.",
+            "Klik Trust HTTPS & Sync hosts (1 kali saja) agar domain https://*.test langsung aktif.",
+            "Klik Share URL di kartu project untuk dapat link publik https://xxx.trycloudflare.com gratis tanpa login.",
+        ],
+        tab: ActiveTab::Projects,
+    },
+    GuideStepInfo {
+        badge: "04 · DATABASE STUDIO & ERD",
+        title: "Pengganti phpMyAdmin dengan Auto-ERD Interaktif",
+        summary: "Buat database, desain tabel, edit data, jalankan query SQL, Import/Export .sql, dan lihat diagram relasi ERD secara otomatis.",
+        tips: &[
+            "Klik + New DB untuk buat database, atau + Table untuk membuka Table Designer.",
+            "Di tab ERD Diagram, relasi Foreign Key maupun kolom seperti daftar_ulang_id otomatis tersambung.",
+            "Header kartu ERD bisa di-drag bebas dan hasilnya bisa disimpan lewat tombol Export SVG.",
+        ],
+        tab: ActiveTab::Database,
+    },
+    GuideStepInfo {
+        badge: "05 · API TESTER",
+        title: "Mini-Postman Bawaan + Auto-Scan Route",
+        summary: "Uji endpoint API lokal bebas CORS dan otomatis percaya sertifikat SSL *.test tanpa perlu buka aplikasi tambahan.",
+        tips: &[
+            "Pilih project di sidebar kiri lalu klik Scan Routes untuk membaca endpoint Laravel, Next.js, atau PHP.",
+            "Gunakan Format JSON untuk merapikan body request sekaligus mendeteksi baris error JSON.",
+            "Simpan request penting ke Collections atau panggil ulang lewat tab History.",
+        ],
+        tab: ActiveTab::ApiTester,
+    },
+    GuideStepInfo {
+        badge: "06 · PORT DOCTOR",
+        title: "Atasi Port Bentrok & Reset Port Default",
+        summary: "Jika port 80 (Web) atau 3306 (MySQL) dipakai aplikasi lain seperti XAMPP, perbaiki langsung di tab Netstat tanpa pusing.",
+        tips: &[
+            "Klik Kill PID untuk menghentikan proses lain yang memakai port tersebut.",
+            "Klik Switch Port untuk memindahkan port Velox otomatis ke port kosong terdekat.",
+            "Klik Reset Default (80 / 3306) kapan saja untuk kembali ke port standar.",
+        ],
+        tab: ActiveTab::PortDoctor,
+    },
+];
+
+#[component]
+pub fn OnboardingTourModal(
+    step: usize,
+    on_set_step: EventHandler<usize>,
+    on_navigate: EventHandler<ActiveTab>,
+    on_close: EventHandler<()>,
+) -> Element {
+    let total = GUIDE_STEPS.len();
+    let idx = step.min(total.saturating_sub(1));
+    let info = &GUIDE_STEPS[idx];
+    let is_first = idx == 0;
+    let is_last = idx + 1 >= total;
+    let pct = ((idx + 1) * 100) / total;
+
+    rsx! {
+        div { class: "drawer-backdrop",
+            div { class: "modal-card bento-card guide-modal-card",
+                div { class: "guide-top-row",
+                    span { class: "port-chip tabular-nums", "{info.badge}" }
+                    span { class: "muted-text text-xs tabular-nums", "Langkah {idx + 1} / {total}" }
+                }
+
+                div { class: "guide-progress-track mt-3",
+                    div {
+                        class: "guide-progress-fill",
+                        style: "width: {pct}%;",
+                    }
+                }
+
+                h2 { class: "guide-title mt-4", "{info.title}" }
+                p { class: "guide-summary mt-2", "{info.summary}" }
+
+                ul { class: "guide-tips-list mt-4",
+                    for (t_idx, tip) in info.tips.iter().enumerate() {
+                        li { key: "gt-{idx}-{t_idx}", class: "guide-tip-item",
+                            span { class: "guide-tip-num tabular-nums", "0{t_idx + 1}" }
+                            span { "{tip}" }
+                        }
+                    }
+                }
+
+                div { class: "guide-dots mt-5",
+                    for d_idx in 0..total {
+                        button {
+                            key: "gd-{d_idx}",
+                            r#type: "button",
+                            aria_label: "Langkah {d_idx + 1}",
+                            class: if d_idx == idx { "guide-dot guide-dot-active" } else { "guide-dot" },
+                            onclick: move |_| {
+                                on_set_step.call(d_idx);
+                                on_navigate.call(GUIDE_STEPS[d_idx].tab);
+                            },
+                        }
+                    }
+                }
+
+                div { class: "guide-footer mt-5",
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| on_close.call(()),
+                        "Lewati"
+                    }
+
+                    div { class: "row-actions",
+                        if !is_first {
+                            button {
+                                r#type: "button",
+                                class: "btn-outline-pill btn-sm",
+                                onclick: move |_| {
+                                    let prev = idx.saturating_sub(1);
+                                    on_set_step.call(prev);
+                                    on_navigate.call(GUIDE_STEPS[prev].tab);
+                                },
+                                "Kembali"
+                            }
+                        }
+                        if is_last {
+                            button {
+                                r#type: "button",
+                                class: "btn-primary-pill btn-sm",
+                                onclick: move |_| {
+                                    on_navigate.call(ActiveTab::Dashboard);
+                                    on_close.call(());
+                                },
+                                "Mulai Pakai Velox"
+                            }
+                        } else {
+                            button {
+                                r#type: "button",
+                                class: "btn-primary-pill btn-sm",
+                                onclick: move |_| {
+                                    let next = (idx + 1).min(total - 1);
+                                    on_set_step.call(next);
+                                    on_navigate.call(GUIDE_STEPS[next].tab);
+                                },
+                                "Lanjut"
+                            }
+                        }
                     }
                 }
             }

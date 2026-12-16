@@ -1978,6 +1978,149 @@ button, input, select, textarea {
   transform: translateY(-2px);
 }
 
+/* ── Interactive Onboarding Guide Tour Modal ── */
+.guide-modal-card {
+  width: 100%;
+  max-width: 560px;
+  padding: 24px 26px;
+}
+
+.guide-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.guide-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.velox-shell[data-theme="dark"] .guide-progress-track {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.guide-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: #141517;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.velox-shell[data-theme="dark"] .guide-progress-fill {
+  background-color: #FFFFFF;
+}
+
+.guide-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+
+.guide-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #5C6068;
+}
+
+.velox-shell[data-theme="dark"] .guide-summary {
+  color: #9CA3AF;
+}
+
+.guide-tips-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.guide-tip-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: #F6F7F5;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 12.8px;
+  line-height: 1.5;
+}
+
+.velox-shell[data-theme="dark"] .guide-tip-item {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #E5E7EB;
+}
+
+.guide-tip-num {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background-color: #141517;
+  color: #FFFFFF;
+  margin-top: 1px;
+}
+
+.velox-shell[data-theme="dark"] .guide-tip-num {
+  background-color: #FFFFFF;
+  color: #111214;
+}
+
+.guide-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.guide-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  border: none;
+  padding: 0;
+  background-color: rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+}
+
+.velox-shell[data-theme="dark"] .guide-dot {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.guide-dot-active {
+  width: 24px;
+  background-color: #141517;
+}
+
+.velox-shell[data-theme="dark"] .guide-dot-active {
+  background-color: #FFFFFF;
+}
+
+.guide-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.velox-shell[data-theme="dark"] .guide-footer {
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
 /* ── Theme Morph View Transition (Circular Ripple from Theme Button) ── */
 ::view-transition-old(root),
 ::view-transition-new(root) {

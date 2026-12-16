@@ -12,7 +12,7 @@ use velox_engine::{
     supervisor::ServiceState,
 };
 
-use components::{FloatingRail, TopHeader};
+use components::{FloatingRail, OnboardingTourModal, TopHeader};
 use icons::IconClose;
 use views::{
     api_tester::ApiTesterView,
@@ -49,6 +49,8 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let mut active_tab = use_signal(|| ActiveTab::Dashboard);
     let mut selected_api_project = use_signal(|| None::<String>);
     let mut runtimes_open = use_signal(|| false);
+    let mut guide_open = use_signal(|| false);
+    let mut guide_step = use_signal(|| 0usize);
     let mut status_banner = use_signal(|| None::<String>);
     let mut is_busy = use_signal(|| false);
     let mut web_busy = use_signal(|| false);
@@ -80,6 +82,25 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let running_services = usize::from(snap.web_running) + usize::from(maria_running);
     let any_running = running_services > 0;
     let conflict_count = snap.ports.iter().filter(|p| p.conflict).count();
+
+    // Auto-open interactive onboarding tour on first launch (persisted in WebView2 localStorage).
+    use_effect(move || {
+        spawn(async move {
+            let mut eval = document::eval(
+                r#"
+                var seen = '';
+                try { seen = window.localStorage.getItem('velox_guide_v1_seen') || ''; } catch (e) {}
+                dioxus.send(seen);
+                "#,
+            );
+            if let Ok(seen) = eval.recv::<String>().await {
+                if seen != "1" {
+                    guide_step.set(0);
+                    guide_open.set(true);
+                }
+            }
+        });
+    });
 
     // Initialize subtle Web Audio tactile click & theme-morph sounds once per WebView session.
     use_effect(move || {
@@ -851,6 +872,10 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     let next = !*runtimes_open.read();
                     runtimes_open.set(next);
                 },
+                on_open_guide: move |_| {
+                    guide_step.set(0);
+                    guide_open.set(true);
+                },
                 on_toggle_theme,
             }
 
@@ -982,6 +1007,20 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     on_switch_php_version: trigger_switch_php_ver,
                     on_install_all: Some(EventHandler::new(trigger_install_all)),
                     on_close: move |_| runtimes_open.set(false),
+                }
+            }
+
+            if *guide_open.read() {
+                OnboardingTourModal {
+                    step: *guide_step.read(),
+                    on_set_step: move |s| guide_step.set(s),
+                    on_navigate: move |t| active_tab.set(t),
+                    on_close: move |_| {
+                        guide_open.set(false);
+                        let _ = document::eval(
+                            "try { window.localStorage.setItem('velox_guide_v1_seen', '1'); } catch (e) {}",
+                        );
+                    },
                 }
             }
         }
