@@ -4889,6 +4889,7 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "velox-engine",

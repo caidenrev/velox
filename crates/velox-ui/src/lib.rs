@@ -1,5 +1,6 @@
 pub mod components;
 pub mod icons;
+pub mod json_highlight;
 pub mod views;
 
 use dioxus::prelude::*;
@@ -14,10 +15,12 @@ use velox_engine::{
 use components::{FloatingRail, TopHeader};
 use icons::IconClose;
 use views::{
+    api_tester::ApiTesterView,
     dashboard::DashboardView,
     drawers::RuntimeSetupModal,
     port_doctor::PortDoctorView,
     projects::{AddProjectPayload, ProjectsView},
+    storage::StorageView,
 };
 
 const OFFLINE_STYLESHEET: &str = include_str!("../assets/tailwind.css");
@@ -28,6 +31,7 @@ pub enum ActiveTab {
     Projects,
     ApiTester,
     Database,
+    Storage,
     PortDoctor,
 }
 
@@ -42,6 +46,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let client = props.client.clone();
     let mut snapshot = use_signal(|| props.initial_snapshot.clone());
     let mut active_tab = use_signal(|| ActiveTab::Dashboard);
+    let mut selected_api_project = use_signal(|| None::<String>);
     let mut runtimes_open = use_signal(|| false);
     let mut status_banner = use_signal(|| None::<String>);
     let mut is_busy = use_signal(|| false);
@@ -516,6 +521,15 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
     let open_url_dash = trigger_open_local_url.clone();
     let open_url_proj = trigger_open_local_url.clone();
+    let open_url_storage = trigger_open_local_url.clone();
+    let open_dir_dash = trigger_open_dir.clone();
+    let open_dir_storage = trigger_open_dir.clone();
+    let open_cfg_dash = trigger_open_cfg.clone();
+    let open_cfg_storage = trigger_open_cfg.clone();
+    let set_www_dash = trigger_set_www.clone();
+    let set_www_storage = trigger_set_www.clone();
+    let refresh_dash = trigger_refresh_analytics.clone();
+    let refresh_storage = trigger_refresh_analytics.clone();
 
     let mut toggle_all_header = on_toggle_all_services.clone();
     let mut toggle_all_panel = on_toggle_all_services.clone();
@@ -578,12 +592,12 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             on_open_web: trigger_open_web,
                             on_open_local_url: open_url_dash,
                             on_open_www: move |_| open_www_panel(),
-                            on_open_dir: trigger_open_dir,
+                            on_open_dir: open_dir_dash,
                             on_open_terminal: trigger_open_term,
                             on_open_mysql_cli: trigger_open_mysql_cli,
-                            on_open_config: trigger_open_cfg,
-                            on_set_www_dir: trigger_set_www,
-                            on_refresh_analytics: trigger_refresh_analytics,
+                            on_open_config: open_cfg_dash,
+                            on_set_www_dir: set_www_dash,
+                            on_refresh_analytics: refresh_dash,
                             on_open_runtimes: move |_| runtimes_open.set(true),
                             on_install_all: trigger_install_all.clone(),
                             on_navigate: move |t| active_tab.set(t),
@@ -613,19 +627,34 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             on_stop_project: trigger_stop_project,
                             on_sync_env: trigger_sync_env,
                             on_open_url: open_url_proj,
+                            on_open_api: move |pid: String| {
+                                selected_api_project.set(Some(pid));
+                                active_tab.set(ActiveTab::ApiTester);
+                            },
                             on_run_net_setup: trigger_net_setup,
                         }
                     },
                     ActiveTab::ApiTester => rsx! {
-                        MilestonePreviewCard {
-                            title: "API Tester (Smart Mini-Postman Bawaan)",
-                            subtitle: "Hadir di Sprint 3 — otomatis membaca daftar endpoint API dari project Laravel & Next.js kamu untuk langsung ditest tanpa buka Postman.",
+                        ApiTesterView {
+                            client: client.clone(),
+                            projects: snap.projects.iter().map(|(p, _)| p.clone()).collect(),
+                            initial_project_id: selected_api_project.read().clone(),
                         }
                     },
                     ActiveTab::Database => rsx! {
                         MilestonePreviewCard {
                             title: "Database Manager (Pengganti phpMyAdmin)",
                             subtitle: "Hadir di Sprint 4 — buat database 1 klik, lihat & edit isi tabel MySQL, jalankan SQL query, dan import/export file .sql langsung di dalam aplikasi. Untuk sementara kamu sudah bisa pakai tombol MySQL CLI langsung dari Control Panel.",
+                        }
+                    },
+                    ActiveTab::Storage => rsx! {
+                        StorageView {
+                            snapshot: snap.clone(),
+                            on_refresh_analytics: refresh_storage,
+                            on_open_local_url: open_url_storage,
+                            on_open_dir: open_dir_storage,
+                            on_open_config: open_cfg_storage,
+                            on_set_www_dir: set_www_storage,
                         }
                     },
                 }
@@ -729,6 +758,7 @@ mod tests {
         assert!(html.contains("MySQL CLI"));
         assert!(html.contains("Storage Analytics"));
         assert!(html.contains("Folders &amp; Configs"));
+        assert!(html.contains("Storage"));
         assert!(html.contains("C:\\velox\\www"));
 
         // Strictly zero emoji / slop glyphs in UI
@@ -902,6 +932,7 @@ mod tests {
                     on_stop_project: move |_| {},
                     on_sync_env: move |_| {},
                     on_open_url: move |_| {},
+                    on_open_api: move |_| {},
                     on_run_net_setup: move |_| {},
                 }
             }
@@ -922,6 +953,72 @@ mod tests {
             assert!(
                 !html.contains(forbidden),
                 "ProjectsView must not contain emoji/symbol `{forbidden}`"
+            );
+        }
+    }
+
+    #[test]
+    fn renders_api_tester_workspace_with_route_scanner_and_zero_emojis() {
+        #[component]
+        fn ApiTesterHarness() -> Element {
+            rsx! {
+                ApiTesterView {
+                    client: IpcClient::new(54321, "test-token".into()),
+                    projects: Vec::new(),
+                    initial_project_id: None,
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(ApiTesterHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("API Tester"));
+        assert!(html.contains("Scan Routes"));
+        assert!(html.contains("Collections"));
+        assert!(html.contains("History"));
+        assert!(html.contains("Send"));
+        assert!(html.contains("Params"));
+        assert!(html.contains("Headers"));
+        assert!(html.contains("Auth"));
+        assert!(html.contains("JSON Body"));
+        assert!(html.contains("Format JSON"));
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "ApiTesterView must not contain emoji/symbol `{forbidden}`"
+            );
+        }
+    }
+
+    #[test]
+    fn renders_full_page_storage_view_with_breakdown_and_folders() {
+        #[component]
+        fn StorageHarness() -> Element {
+            rsx! {
+                StorageView {
+                    snapshot: sample_snapshot(),
+                    on_refresh_analytics: move |_| {},
+                    on_open_local_url: move |_| {},
+                    on_open_dir: move |_| {},
+                    on_open_config: move |_| {},
+                    on_set_www_dir: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(StorageHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Storage &amp; Folders"));
+        assert!(html.contains("Breakdown Ukuran Projek di www"));
+        assert!(html.contains("belajar-laravel"));
+        assert!(html.contains("24.0 MB"));
+        assert!(html.contains("Lokasi Folder &amp; File Konfigurasi"));
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "StorageView must not contain emoji/symbol `{forbidden}`"
             );
         }
     }

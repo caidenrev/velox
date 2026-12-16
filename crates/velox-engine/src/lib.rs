@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod api_tester;
 pub mod config;
 pub mod desktop_actions;
 pub mod env_sync;
@@ -10,6 +11,7 @@ pub mod net_trust;
 pub mod port_doctor;
 pub mod projects;
 pub mod proxy;
+pub mod route_scanner;
 pub mod runtimes;
 pub mod supervisor;
 pub mod web_server;
@@ -21,6 +23,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analytics::{scan_workspace_analytics, HttpTrafficTracker, WorkspaceAnalytics};
+use api_tester::{ApiRequestSpec, ApiResponseSnapshot, ApiRunner, CollectionStore, HistoryEntry, SavedCollection};
 use config::{seed_default_www_welcome, AppSettings, ConfigStore, ThemeMode, VeloxPaths};
 use env_sync::EnvSync;
 use error::EngineError;
@@ -29,6 +32,7 @@ use net_trust::{CertManager, HostsFileEditor};
 use port_doctor::{PortDoctor, PortStatus};
 use projects::{ProjectRecord, ProjectRunState, ProjectStore, StackDetector};
 use proxy::SleepWakeController;
+use route_scanner::{DiscoveredRoute, RouteScanner};
 use runtimes::{
     start_php_fastcgi, DownloadProgress, MariaDbManager, RuntimeBootstrapper, RuntimeKind,
 };
@@ -44,6 +48,7 @@ pub struct VeloxEngine {
     pub supervisor: Arc<JobSupervisor>,
     pub mariadb: MariaDbManager,
     pub cert_manager: Arc<CertManager>,
+    pub api_runner: ApiRunner,
     pub projects: Arc<RwLock<Vec<ProjectRecord>>>,
     pub sleep_wake: Arc<SleepWakeController>,
     pub traffic: Arc<HttpTrafficTracker>,
@@ -92,6 +97,7 @@ impl VeloxEngine {
 
         let supervisor = Arc::new(JobSupervisor::new(log_hub.clone())?);
         let cert_manager = CertManager::load_or_init(&paths.certs_dir)?;
+        let api_runner = ApiRunner::new(Some(&cert_manager.root_ca_path()))?;
         let loaded_projects = ProjectStore::load_or_recover(&paths.config_dir)?;
         let (bootstrap_progress_tx, bootstrap_progress_rx) = watch::channel(None);
         Ok(Arc::new(Self {
@@ -101,6 +107,7 @@ impl VeloxEngine {
             supervisor,
             mariadb: MariaDbManager,
             cert_manager,
+            api_runner,
             projects: Arc::new(RwLock::new(loaded_projects)),
             sleep_wake: Arc::new(SleepWakeController::new()),
             traffic: Arc::new(HttpTrafficTracker::new()),
@@ -866,6 +873,49 @@ impl VeloxEngine {
             .ok()
             .and_then(|list| list.iter().find(|p| p.id == id).cloned())
             .ok_or_else(|| EngineError::Runtime("Project tidak ditemukan.".into()))
+    }
+
+    pub async fn scan_project_routes(&self, id: &str) -> Result<Vec<DiscoveredRoute>, EngineError> {
+        let proj = self.find_project(id)?;
+        RouteScanner::discover_for_project(&proj, &self.paths).await
+    }
+
+    pub async fn execute_api_request(
+        &self,
+        spec: ApiRequestSpec,
+    ) -> Result<ApiResponseSnapshot, EngineError> {
+        let resp = self.api_runner.execute(&spec).await?;
+        let _ = CollectionStore::record_history(
+            &self.paths.collections_dir,
+            spec,
+            resp.status_code,
+            resp.elapsed_ms,
+        );
+        Ok(resp)
+    }
+
+    pub fn list_api_collections(&self) -> Result<Vec<SavedCollection>, EngineError> {
+        CollectionStore::load_all(&self.paths.collections_dir)
+    }
+
+    pub fn save_api_collection_item(
+        &self,
+        collection_name: &str,
+        request: ApiRequestSpec,
+    ) -> Result<Vec<SavedCollection>, EngineError> {
+        CollectionStore::save_request(&self.paths.collections_dir, collection_name, request)
+    }
+
+    pub fn delete_api_collection_item(
+        &self,
+        collection_name: &str,
+        request_id: &str,
+    ) -> Result<Vec<SavedCollection>, EngineError> {
+        CollectionStore::delete_request(&self.paths.collections_dir, collection_name, request_id)
+    }
+
+    pub fn list_api_history(&self) -> Result<Vec<HistoryEntry>, EngineError> {
+        CollectionStore::load_history(&self.paths.collections_dir)
     }
 
     pub fn daemon_memory_bytes(&self) -> u64 {

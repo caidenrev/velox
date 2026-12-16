@@ -248,6 +248,12 @@ pub fn TopHeader(
                 }
                 button {
                     r#type: "button",
+                    class: "{tab_cls(ActiveTab::Storage)}",
+                    onclick: move |_| on_select_tab.call(ActiveTab::Storage),
+                    "Storage"
+                }
+                button {
+                    r#type: "button",
                     class: "{tab_cls(ActiveTab::PortDoctor)}",
                     onclick: move |_| on_select_tab.call(ActiveTab::PortDoctor),
                     span { "Netstat" }

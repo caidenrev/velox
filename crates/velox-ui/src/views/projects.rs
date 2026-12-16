@@ -33,6 +33,7 @@ pub fn ProjectsView(
     on_stop_project: EventHandler<String>,
     on_sync_env: EventHandler<String>,
     on_open_url: EventHandler<String>,
+    on_open_api: EventHandler<String>,
     on_run_net_setup: EventHandler<()>,
 ) -> Element {
     let mut filter = use_signal(|| StackFilter::All);
@@ -149,6 +150,7 @@ pub fn ProjectsView(
                                 project: proj,
                                 state,
                                 on_open_url,
+                                on_open_api,
                                 on_sync_env,
                                 on_wake_project,
                                 on_sleep_project,
@@ -179,6 +181,7 @@ pub fn ProjectsView(
                                 project: proj,
                                 state,
                                 on_open_url,
+                                on_open_api,
                                 on_sync_env,
                                 on_wake_project,
                                 on_sleep_project,
@@ -209,6 +212,7 @@ pub fn ProjectsView(
                                 project: proj,
                                 state,
                                 on_open_url,
+                                on_open_api,
                                 on_sync_env,
                                 on_wake_project,
                                 on_sleep_project,
@@ -315,6 +319,7 @@ fn ProjectCard(
     project: ProjectRecord,
     state: ProjectRunState,
     on_open_url: EventHandler<String>,
+    on_open_api: EventHandler<String>,
     on_sync_env: EventHandler<String>,
     on_wake_project: EventHandler<String>,
     on_sleep_project: EventHandler<String>,
@@ -323,6 +328,7 @@ fn ProjectCard(
 ) -> Element {
     let url = format!("https://{}", project.domain);
     let url_open = url.clone();
+    let id_api = project.id.clone();
     let id_env = project.id.clone();
     let id_wake = project.id.clone();
     let id_sleep = project.id.clone();
@@ -370,6 +376,12 @@ fn ProjectCard(
                     class: "btn-outline-pill btn-sm",
                     onclick: move |_| on_open_url.call(url_open.clone()),
                     "Open"
+                }
+                button {
+                    r#type: "button",
+                    class: "btn-outline-pill btn-sm",
+                    onclick: move |_| on_open_api.call(id_api.clone()),
+                    "API"
                 }
                 button {
                     r#type: "button",
