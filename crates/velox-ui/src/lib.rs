@@ -1,0 +1,708 @@
+pub mod components;
+pub mod icons;
+pub mod views;
+
+use dioxus::prelude::*;
+use velox_engine::{
+    config::ThemeMode,
+    desktop_actions::{allow_foreground_handoff, ConfigTarget, DirectoryTarget},
+    ipc::{EngineSnapshot, IpcClient, IpcRequest, IpcResponse},
+    runtimes::RuntimeKind,
+    supervisor::ServiceState,
+};
+
+use components::{FloatingRail, TopHeader};
+use icons::IconClose;
+use views::{
+    dashboard::DashboardView,
+    drawers::RuntimeSetupModal,
+    port_doctor::PortDoctorView,
+};
+
+const OFFLINE_STYLESHEET: &str = include_str!("../assets/tailwind.css");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveTab {
+    Dashboard,
+    Projects,
+    ApiTester,
+    Database,
+    PortDoctor,
+}
+
+#[derive(Props, Clone, PartialEq)]
+pub struct StudioAppProps {
+    pub client: IpcClient,
+    pub initial_snapshot: EngineSnapshot,
+}
+
+#[allow(non_snake_case)]
+pub fn StudioAppHost(props: StudioAppProps) -> Element {
+    let client = props.client.clone();
+    let mut snapshot = use_signal(|| props.initial_snapshot.clone());
+    let mut active_tab = use_signal(|| ActiveTab::Dashboard);
+    let mut runtimes_open = use_signal(|| false);
+    let mut status_banner = use_signal(|| None::<String>);
+    let mut is_busy = use_signal(|| false);
+    let mut web_busy = use_signal(|| false);
+    let mut maria_busy = use_signal(|| false);
+
+    // Poll snapshot every 1.2s so download progress bars, HTTP activity & Live Console Logs stay live.
+    {
+        let poll_client = client.clone();
+        use_future(move || {
+            let poll_client = poll_client.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    if let Ok(fresh) = poll_client.get_snapshot().await {
+                        snapshot.set(fresh);
+                    }
+                }
+            }
+        });
+    }
+
+    let snap = snapshot.read().clone();
+    let theme_str = match snap.settings.theme {
+        ThemeMode::Light => "light",
+        ThemeMode::Dark => "dark",
+    };
+
+    let maria_running = matches!(snap.mariadb_state, ServiceState::Running { .. });
+    let running_services = usize::from(snap.web_running) + usize::from(maria_running);
+    let any_running = running_services > 0;
+    let conflict_count = snap.ports.iter().filter(|p| p.conflict).count();
+
+    let client_theme = client.clone();
+    let on_toggle_theme = move |_| {
+        let next = match snapshot.read().settings.theme {
+            ThemeMode::Light => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::Light,
+        };
+        let c = client_theme.clone();
+        spawn(async move {
+            if let Ok(IpcResponse::Snapshot(s)) = c.call(IpcRequest::SetTheme(next)).await {
+                snapshot.set(s);
+            }
+        });
+    };
+
+    let client_toggle_all = client.clone();
+    let on_toggle_all_services = move || {
+        if *is_busy.read() || *web_busy.read() || *maria_busy.read() {
+            return;
+        }
+        let cur = snapshot.read().clone();
+        let cur_running =
+            cur.web_running || matches!(cur.mariadb_state, ServiceState::Running { .. });
+        if !cur_running && !cur.php_installed && !cur.mariadb_installed {
+            runtimes_open.set(true);
+            status_banner.set(Some(
+                "Pasang PHP & MySQL portable terlebih dahulu (1 klik), lalu klik Start All."
+                    .into(),
+            ));
+            return;
+        }
+
+        is_busy.set(true);
+        let c = client_toggle_all.clone();
+        let req = if cur_running {
+            IpcRequest::StopAllServices
+        } else {
+            IpcRequest::StartCoreServices
+        };
+        spawn(async move {
+            match c.call(req).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(None);
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+            is_busy.set(false);
+        });
+    };
+
+    let client_web = client.clone();
+    let on_toggle_web = move |_| {
+        if *web_busy.read() || *is_busy.read() {
+            return;
+        }
+        web_busy.set(true);
+        let c = client_web.clone();
+        let is_on = snapshot.read().web_running;
+        let req = if is_on {
+            IpcRequest::StopWebServer
+        } else {
+            IpcRequest::StartWebServer
+        };
+        spawn(async move {
+            match c.call(req).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(None);
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+            web_busy.set(false);
+        });
+    };
+
+    let client_maria = client.clone();
+    let on_toggle_mariadb = move |_| {
+        if *maria_busy.read() || *is_busy.read() {
+            return;
+        }
+        let cur = snapshot.read().clone();
+        if !cur.mariadb_installed {
+            runtimes_open.set(true);
+            return;
+        }
+        if matches!(
+            cur.mariadb_state,
+            ServiceState::Starting | ServiceState::Stopping
+        ) {
+            return;
+        }
+        maria_busy.set(true);
+        let is_on = matches!(cur.mariadb_state, ServiceState::Running { .. });
+        let req = if is_on {
+            IpcRequest::StopMariaDb
+        } else {
+            IpcRequest::StartMariaDb
+        };
+        let c = client_maria.clone();
+        spawn(async move {
+            match c.call(req).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(None);
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+            maria_busy.set(false);
+        });
+    };
+
+    let client_install = client.clone();
+    let trigger_install = move |kind: RuntimeKind| {
+        let c = client_install.clone();
+        runtimes_open.set(true);
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::InstallRuntime(kind)).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_install_all = client.clone();
+    let trigger_install_all = move |_| {
+        let c = client_install_all.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::InstallAllRuntimes).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_web = client.clone();
+    let trigger_open_web = move |_| {
+        allow_foreground_handoff();
+        let c = client_open_web.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenWebBrowser).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_local_url = client.clone();
+    let trigger_open_local_url = move |url: String| {
+        allow_foreground_handoff();
+        let c = client_open_local_url.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenLocalUrl(url)).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_www = client.clone();
+    let trigger_open_www = move || {
+        allow_foreground_handoff();
+        let c = client_open_www.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenWwwFolder).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_dir = client.clone();
+    let trigger_open_dir = move |target: DirectoryTarget| {
+        allow_foreground_handoff();
+        let c = client_open_dir.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenDirectory(target)).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_term = client.clone();
+    let trigger_open_term = move |_| {
+        allow_foreground_handoff();
+        let c = client_open_term.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenTerminal).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_mysql_cli = client.clone();
+    let trigger_open_mysql_cli = move |_| {
+        let cur = snapshot.read().clone();
+        if !cur.mariadb_installed {
+            runtimes_open.set(true);
+            status_banner.set(Some(
+                "MySQL (MariaDB) belum terpasang. Install dulu sebelum membuka MySQL CLI.".into(),
+            ));
+            return;
+        }
+        allow_foreground_handoff();
+        let c = client_open_mysql_cli.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenMySqlTerminal).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_cfg = client.clone();
+    let trigger_open_cfg = move |target: ConfigTarget| {
+        allow_foreground_handoff();
+        let c = client_open_cfg.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenConfigFile(target)).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_set_www = client.clone();
+    let trigger_set_www = move |new_path: String| {
+        let c = client_set_www.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SetWwwDir(new_path)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Lokasi folder www berhasil diubah ke {}",
+                        s.www_dir.display()
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_refresh_analytics = client.clone();
+    let trigger_refresh_analytics = move |_| {
+        let c = client_refresh_analytics.clone();
+        spawn(async move {
+            if let Ok(IpcResponse::Snapshot(s)) = c.call(IpcRequest::RefreshAnalytics).await {
+                snapshot.set(s);
+            }
+        });
+    };
+
+    let client_shift_http = client.clone();
+    let trigger_shift_http = move |_| {
+        let c = client_shift_http.clone();
+        spawn(async move {
+            match c.call(IpcRequest::ShiftHttpPort).await {
+                Ok(IpcResponse::PortShifted(new_port)) => {
+                    status_banner.set(Some(format!(
+                        "Port Web Server berhasil dipindah ke :{new_port}"
+                    )));
+                    if let Ok(s) = c.get_snapshot().await {
+                        snapshot.set(s);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_shift = client.clone();
+    let trigger_shift_maria = move |_| {
+        let c = client_shift.clone();
+        spawn(async move {
+            match c.call(IpcRequest::ShiftMariaDbPort).await {
+                Ok(IpcResponse::PortShifted(new_port)) => {
+                    status_banner.set(Some(format!(
+                        "Port MySQL berhasil dipindah ke :{new_port}"
+                    )));
+                    if let Ok(s) = c.get_snapshot().await {
+                        snapshot.set(s);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_kill = client.clone();
+    let trigger_kill = move |pid: u32| {
+        let c = client_kill.clone();
+        spawn(async move {
+            match c.call(IpcRequest::KillPortPid(pid)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Proses bentrok (PID {pid}) berhasil dihentikan."
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_rescan = client.clone();
+    let trigger_rescan = move |_| {
+        let c = client_rescan.clone();
+        spawn(async move {
+            if let Ok(s) = c.get_snapshot().await {
+                snapshot.set(s);
+            }
+        });
+    };
+
+    let mut toggle_all_header = on_toggle_all_services.clone();
+    let mut toggle_all_panel = on_toggle_all_services.clone();
+    let open_www_rail = trigger_open_www.clone();
+    let open_www_panel = trigger_open_www.clone();
+
+    rsx! {
+        div {
+            id: "app",
+            "data-theme": "{theme_str}",
+            class: "velox-shell group/app bg-[#F3F4F2] data-[theme=dark]:bg-[#111214]",
+            style { "{OFFLINE_STYLESHEET}" }
+
+            FloatingRail {
+                active_tab: *active_tab.read(),
+                runtimes_open: *runtimes_open.read(),
+                theme: snap.settings.theme,
+                on_select_tab: move |t| active_tab.set(t),
+                on_open_www: move |_| open_www_rail(),
+                on_toggle_runtimes: move |_| {
+                    let next = !*runtimes_open.read();
+                    runtimes_open.set(next);
+                },
+                on_toggle_theme,
+            }
+
+            div { class: "velox-container",
+                TopHeader {
+                    active_tab: *active_tab.read(),
+                    running_services,
+                    conflict_count,
+                    any_running,
+                    on_select_tab: move |t| active_tab.set(t),
+                    on_toggle_all_services: move |_| toggle_all_header(),
+                }
+
+                if let Some(msg) = status_banner.read().clone() {
+                    div { class: "notice-banner",
+                        span { "{msg}" }
+                        button {
+                            r#type: "button",
+                            class: "btn-outline-pill btn-sm",
+                            aria_label: "Tutup pesan",
+                            onclick: move |_| status_banner.set(None),
+                            IconClose { size: 13 }
+                        }
+                    }
+                }
+
+                match *active_tab.read() {
+                    ActiveTab::Dashboard => rsx! {
+                        DashboardView {
+                            snapshot: snap.clone(),
+                            any_running,
+                            web_busy: *web_busy.read(),
+                            maria_busy: *maria_busy.read(),
+                            on_toggle_all: move |_| toggle_all_panel(),
+                            on_toggle_web,
+                            on_toggle_mariadb,
+                            on_open_web: trigger_open_web,
+                            on_open_local_url: trigger_open_local_url,
+                            on_open_www: move |_| open_www_panel(),
+                            on_open_dir: trigger_open_dir,
+                            on_open_terminal: trigger_open_term,
+                            on_open_mysql_cli: trigger_open_mysql_cli,
+                            on_open_config: trigger_open_cfg,
+                            on_set_www_dir: trigger_set_www,
+                            on_refresh_analytics: trigger_refresh_analytics,
+                            on_open_runtimes: move |_| runtimes_open.set(true),
+                            on_install_all: trigger_install_all.clone(),
+                            on_navigate: move |t| active_tab.set(t),
+                        }
+                    },
+                    ActiveTab::PortDoctor => rsx! {
+                        PortDoctorView {
+                            ports: snap.ports.clone(),
+                            http_port: snap.settings.http_port,
+                            mariadb_port: snap.settings.mariadb_port,
+                            on_refresh: trigger_rescan,
+                            on_kill_pid: trigger_kill,
+                            on_shift_http: trigger_shift_http,
+                            on_shift_mariadb: trigger_shift_maria,
+                        }
+                    },
+                    ActiveTab::Projects => rsx! {
+                        MilestonePreviewCard {
+                            title: "Projects (Auto-Domain .test & Sleep Mode Next.js)",
+                            subtitle: "Untuk sekarang kamu sudah bisa langsung menaruh folder project PHP/HTML di C:\\velox\\www dan membukanya lewat http://localhost. Di Sprint 2, tab ini otomatis memberi domain cantik (*.test + HTTPS) dan Sleep Mode hemat RAM untuk project Next.js/React & Laravel.",
+                        }
+                    },
+                    ActiveTab::ApiTester => rsx! {
+                        MilestonePreviewCard {
+                            title: "API Tester (Smart Mini-Postman Bawaan)",
+                            subtitle: "Hadir di Sprint 3 — otomatis membaca daftar endpoint API dari project Laravel & Next.js kamu untuk langsung ditest tanpa buka Postman.",
+                        }
+                    },
+                    ActiveTab::Database => rsx! {
+                        MilestonePreviewCard {
+                            title: "Database Manager (Pengganti phpMyAdmin)",
+                            subtitle: "Hadir di Sprint 4 — buat database 1 klik, lihat & edit isi tabel MySQL, jalankan SQL query, dan import/export file .sql langsung di dalam aplikasi. Untuk sementara kamu sudah bisa pakai tombol MySQL CLI langsung dari Control Panel.",
+                        }
+                    },
+                }
+            }
+
+            if *runtimes_open.read() {
+                RuntimeSetupModal {
+                    php_installed: snap.php_installed,
+                    mariadb_installed: snap.mariadb_installed,
+                    progress: snap.download_progress.clone(),
+                    on_install: trigger_install,
+                    on_install_all: Some(EventHandler::new(trigger_install_all)),
+                    on_close: move |_| runtimes_open.set(false),
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn MilestonePreviewCard(title: &'static str, subtitle: &'static str) -> Element {
+    rsx! {
+        main { class: "velox-main",
+            section { class: "bento-card",
+                h1 { class: "card-title", "{title}" }
+                p { class: "muted-text text-sm mt-3", "{subtitle}" }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velox_engine::{
+        analytics::{HttpTrafficStats, ProjectStorageItem, WorkspaceAnalytics},
+        config::AppSettings,
+        supervisor::ServiceState,
+    };
+
+    fn sample_snapshot() -> EngineSnapshot {
+        EngineSnapshot {
+            settings: AppSettings::default(),
+            data_root: std::path::PathBuf::from("C:\\Users\\Dev\\AppData\\Local\\Velox"),
+            www_dir: std::path::PathBuf::from("C:\\velox\\www"),
+            web_running: false,
+            web_bound_port: None,
+            daemon_pid: 4242,
+            php_installed: true,
+            mariadb_installed: true,
+            php_state: ServiceState::Stopped,
+            mariadb_state: ServiceState::Stopped,
+            proxy_state: ServiceState::Stopped,
+            daemon_memory_bytes: 14 * 1024 * 1024,
+            ports: Vec::new(),
+            download_progress: None,
+            recent_logs: Vec::new(),
+            analytics: WorkspaceAnalytics {
+                www_total_bytes: 24 * 1024 * 1024,
+                www_project_count: 1,
+                mariadb_data_bytes: 12 * 1024 * 1024,
+                projects: vec![ProjectStorageItem {
+                    name: "belajar-laravel".into(),
+                    path: std::path::PathBuf::from("C:\\velox\\www\\belajar-laravel"),
+                    size_bytes: 24 * 1024 * 1024,
+                    file_count: 320,
+                    has_node_modules: false,
+                    has_vendor: true,
+                    stack_hint: "Laravel".into(),
+                }],
+                scanned_at_ms: 1000,
+            },
+            http_traffic: HttpTrafficStats {
+                total_requests: 12,
+                status_2xx: 11,
+                status_4xx: 1,
+                status_5xx: 0,
+                recent_buckets: [0, 0, 1, 2, 0, 3, 2, 4],
+            },
+        }
+    }
+
+    #[test]
+    fn renders_control_panel_with_real_analytics_mysql_cli_and_zero_emojis() {
+        let props = StudioAppProps {
+            client: IpcClient::new(54321, "test-token".into()),
+            initial_snapshot: sample_snapshot(),
+        };
+
+        let mut vdom = VirtualDom::new_with_props(StudioAppHost, props);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+
+        assert!(html.contains("data-theme=\"light\""));
+        assert!(html.contains("Workspace Storage (www)"));
+        assert!(html.contains("24.0 MB"));
+        assert!(html.contains("Database Storage (MySQL)"));
+        assert!(html.contains("Local HTTP Activity"));
+        assert!(html.contains("MySQL CLI"));
+        assert!(html.contains("Storage Analytics"));
+        assert!(html.contains("Folders &amp; Configs"));
+        assert!(html.contains("C:\\velox\\www"));
+
+        // Strictly zero emoji / slop glyphs in UI
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "UI must use crisp SVG icons, not emoji/symbol `{forbidden}`"
+            );
+        }
+    }
+
+    #[test]
+    fn renders_visual_progress_bar_percentage_in_runtime_modal() {
+        use velox_engine::runtimes::{BootstrapPhase, DownloadProgress};
+
+        #[component]
+        fn ProgressHarness() -> Element {
+            rsx! {
+                RuntimeSetupModal {
+                    php_installed: false,
+                    mariadb_installed: false,
+                    progress: Some(DownloadProgress {
+                        kind: RuntimeKind::MariaDb,
+                        downloaded_bytes: 1024,
+                        total_bytes: Some(4096),
+                        phase: BootstrapPhase::Downloading,
+                    }),
+                    on_install: move |_| {},
+                    on_install_all: None,
+                    on_close: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(ProgressHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("progress-bar-fill"));
+        assert!(html.contains("width: 25%"));
+        assert!(html.contains("disabled"));
+    }
+
+    #[test]
+    fn renders_both_kill_and_shift_buttons_on_mariadb_conflict() {
+        use velox_engine::port_doctor::{PortOwner, PortStatus};
+
+        #[component]
+        fn PortDoctorHarness() -> Element {
+            let ports = vec![PortStatus {
+                port: 3306,
+                label: "MariaDB Server".into(),
+                owner: Some(PortOwner {
+                    port: 3306,
+                    pid: 4567,
+                    process_name: "mysqld.exe".into(),
+                    exe_path: None,
+                    is_velox_managed: false,
+                }),
+                conflict: true,
+            }];
+            rsx! {
+                PortDoctorView {
+                    ports,
+                    http_port: 80,
+                    mariadb_port: 3306,
+                    on_refresh: move |_| {},
+                    on_kill_pid: move |_| {},
+                    on_shift_http: move |_| {},
+                    on_shift_mariadb: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(PortDoctorHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Kill PID 4567"));
+        assert!(html.contains(">Shift Port<"));
+    }
+
+    #[test]
+    fn renders_http_shift_port_button_on_protected_pid4_port_80_conflict() {
+        use velox_engine::port_doctor::{PortOwner, PortStatus};
+
+        #[component]
+        fn Port80ConflictHarness() -> Element {
+            let ports = vec![PortStatus {
+                port: 80,
+                label: "Web Server (HTTP)".into(),
+                owner: Some(PortOwner {
+                    port: 80,
+                    pid: 4,
+                    process_name: "System".into(),
+                    exe_path: None,
+                    is_velox_managed: false,
+                }),
+                conflict: true,
+            }];
+            rsx! {
+                PortDoctorView {
+                    ports,
+                    http_port: 80,
+                    mariadb_port: 3306,
+                    on_refresh: move |_| {},
+                    on_kill_pid: move |_| {},
+                    on_shift_http: move |_| {},
+                    on_shift_mariadb: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(Port80ConflictHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(!html.contains("Kill PID 4"));
+        assert!(html.contains(">Shift Port<"));
+        assert!(html.contains("Auto-Shift Web (:80)"));
+    }
+}
