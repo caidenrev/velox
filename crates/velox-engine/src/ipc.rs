@@ -8,9 +8,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
+use crate::analytics::{HttpTrafficStats, WorkspaceAnalytics};
 use crate::config::{AppSettings, ThemeMode};
 use crate::desktop_actions::{
-    open_config_in_editor, open_velox_terminal, open_web_browser, open_www_explorer, ConfigTarget,
+    open_config_in_editor, open_directory, open_local_url, open_mysql_terminal,
+    open_velox_terminal, open_web_browser, resolve_directory_target, ConfigTarget, DirectoryTarget,
 };
 use crate::error::EngineError;
 use crate::log_hub::{LogEntry, ServiceId};
@@ -30,6 +32,7 @@ pub struct SessionInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineSnapshot {
     pub settings: AppSettings,
+    pub data_root: PathBuf,
     pub www_dir: PathBuf,
     pub web_running: bool,
     pub web_bound_port: Option<u16>,
@@ -43,6 +46,8 @@ pub struct EngineSnapshot {
     pub ports: Vec<PortStatus>,
     pub download_progress: Option<DownloadProgress>,
     pub recent_logs: Vec<LogEntry>,
+    pub analytics: WorkspaceAnalytics,
+    pub http_traffic: HttpTrafficStats,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,9 +66,14 @@ pub enum IpcRequest {
     InstallRuntime(RuntimeKind),
     InstallAllRuntimes,
     OpenWebBrowser,
+    OpenLocalUrl(String),
     OpenWwwFolder,
+    OpenDirectory(DirectoryTarget),
     OpenTerminal,
+    OpenMySqlTerminal,
     OpenConfigFile(ConfigTarget),
+    SetWwwDir(String),
+    RefreshAnalytics,
     RecentLogs(Option<ServiceId>),
 }
 
@@ -175,10 +185,13 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         recent_logs = recent_logs.split_off(recent_logs.len() - 120);
     }
     let web_bound_port = engine.web_bound_port();
+    let analytics = engine.analytics_snapshot();
+    let http_traffic = engine.traffic.snapshot();
 
     EngineSnapshot {
         settings,
-        www_dir: engine.paths.www_dir.clone(),
+        data_root: engine.paths.root.clone(),
+        www_dir: engine.effective_www_dir(),
         web_running: web_bound_port.is_some(),
         web_bound_port,
         daemon_pid: std::process::id(),
@@ -191,15 +204,19 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         ports,
         download_progress,
         recent_logs,
+        analytics,
+        http_traffic,
     }
 }
 
 async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
-    let fallback_www = engine.paths.www_dir.clone();
+    let fallback_root = engine.paths.root.clone();
+    let fallback_www = engine.effective_www_dir();
     tokio::task::spawn_blocking(move || capture_snapshot(&engine))
         .await
         .unwrap_or_else(|_| EngineSnapshot {
             settings: AppSettings::default(),
+            data_root: fallback_root,
             www_dir: fallback_www,
             web_running: false,
             web_bound_port: None,
@@ -213,6 +230,8 @@ async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
             ports: Vec::new(),
             download_progress: None,
             recent_logs: Vec::new(),
+            analytics: WorkspaceAnalytics::default(),
+            http_traffic: HttpTrafficStats::default(),
         })
 }
 
@@ -326,14 +345,43 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
         }
-        IpcRequest::OpenWwwFolder => match open_www_explorer(&engine.paths) {
+        IpcRequest::OpenLocalUrl(url) => match open_local_url(&url) {
             Ok(()) => IpcResponse::Ack,
             Err(e) => IpcResponse::Error(e.to_string()),
         },
-        IpcRequest::OpenTerminal => match open_velox_terminal(&engine.paths) {
-            Ok(()) => IpcResponse::Ack,
-            Err(e) => IpcResponse::Error(e.to_string()),
-        },
+        IpcRequest::OpenWwwFolder => {
+            let www = engine.effective_www_dir();
+            match open_directory(&www) {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::OpenDirectory(target) => {
+            let www = engine.effective_www_dir();
+            let dir = resolve_directory_target(&engine.paths, &www, target);
+            match open_directory(&dir) {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::OpenTerminal => {
+            let www = engine.effective_www_dir();
+            match open_velox_terminal(&engine.paths, &www) {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::OpenMySqlTerminal => {
+            let www = engine.effective_www_dir();
+            let maria_port = engine
+                .active_mariadb_port()
+                .or_else(|| engine.settings.read().ok().map(|s| s.mariadb_port))
+                .unwrap_or(3306);
+            match open_mysql_terminal(&engine.paths, &www, maria_port) {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
         IpcRequest::OpenConfigFile(target) => {
             let maria_port = engine
                 .settings
@@ -344,6 +392,15 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 Ok(()) => IpcResponse::Ack,
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
+        }
+        IpcRequest::SetWwwDir(path_str) => match engine.set_www_dir(&path_str).await {
+            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::RefreshAnalytics => {
+            let eng = engine.clone();
+            let _ = tokio::task::spawn_blocking(move || eng.refresh_analytics()).await;
+            IpcResponse::Snapshot(capture_snapshot_async(engine).await)
         }
         IpcRequest::RecentLogs(filter) => {
             IpcResponse::Logs(engine.log_hub.recent(filter.as_ref()))

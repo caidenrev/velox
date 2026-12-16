@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod config;
 pub mod desktop_actions;
 pub mod error;
@@ -10,11 +11,13 @@ pub mod supervisor;
 pub mod web_server;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use config::{AppSettings, ConfigStore, ThemeMode, VeloxPaths};
+use analytics::{scan_workspace_analytics, HttpTrafficTracker, WorkspaceAnalytics};
+use config::{seed_default_www_welcome, AppSettings, ConfigStore, ThemeMode, VeloxPaths};
 use error::EngineError;
 use log_hub::{LogEntry, LogHub, ServiceId};
 use port_doctor::{PortDoctor, PortStatus};
@@ -32,6 +35,7 @@ pub struct VeloxEngine {
     pub log_hub: Arc<LogHub>,
     pub supervisor: JobSupervisor,
     pub mariadb: MariaDbManager,
+    pub traffic: Arc<HttpTrafficTracker>,
     pub bootstrap_progress_tx: watch::Sender<Option<DownloadProgress>>,
     pub bootstrap_progress_rx: watch::Receiver<Option<DownloadProgress>>,
     lifecycle_lock: Mutex<()>,
@@ -40,6 +44,7 @@ pub struct VeloxEngine {
     active_mariadb_port: RwLock<Option<u16>>,
     php_fcgi_addr: Arc<RwLock<Option<SocketAddr>>>,
     web_handle: std::sync::Mutex<Option<WebServerHandle>>,
+    cached_analytics: RwLock<WorkspaceAnalytics>,
 }
 
 struct AtomicFlagReset<'a>(&'a AtomicBool);
@@ -54,11 +59,19 @@ impl VeloxEngine {
     pub fn new(paths: VeloxPaths) -> Result<Arc<Self>, EngineError> {
         paths.ensure_dirs()?;
         let settings = ConfigStore::load_or_recover(&paths.config_dir)?;
+        let effective_www = settings
+            .www_dir
+            .clone()
+            .unwrap_or_else(|| paths.www_dir.clone());
+        let _ = std::fs::create_dir_all(&effective_www);
+        let _ = seed_default_www_welcome(&effective_www);
+
+        let initial_analytics = scan_workspace_analytics(&effective_www, &paths.data_mariadb);
         let log_hub = Arc::new(LogHub::new(500));
         log_hub.push(LogEntry::now(
             ServiceId::Velox,
             false,
-            format!("Folder project (www) siap di \"{}\"", paths.www_dir.display()),
+            format!("Folder project (www) siap di \"{}\"", effective_www.display()),
         ));
         log_hub.push(LogEntry::now(
             ServiceId::Velox,
@@ -74,6 +87,7 @@ impl VeloxEngine {
             log_hub,
             supervisor,
             mariadb: MariaDbManager,
+            traffic: Arc::new(HttpTrafficTracker::new()),
             bootstrap_progress_tx,
             bootstrap_progress_rx,
             lifecycle_lock: Mutex::new(()),
@@ -82,7 +96,82 @@ impl VeloxEngine {
             active_mariadb_port: RwLock::new(None),
             php_fcgi_addr: Arc::new(RwLock::new(None)),
             web_handle: std::sync::Mutex::new(None),
+            cached_analytics: RwLock::new(initial_analytics),
         }))
+    }
+
+    pub fn effective_www_dir(&self) -> PathBuf {
+        self.settings
+            .read()
+            .ok()
+            .and_then(|g| g.www_dir.clone())
+            .unwrap_or_else(|| self.paths.www_dir.clone())
+    }
+
+    pub fn refresh_analytics(&self) -> WorkspaceAnalytics {
+        let www = self.effective_www_dir();
+        let fresh = scan_workspace_analytics(&www, &self.paths.data_mariadb);
+        if let Ok(mut guard) = self.cached_analytics.write() {
+            *guard = fresh.clone();
+        }
+        fresh
+    }
+
+    pub fn analytics_snapshot(&self) -> WorkspaceAnalytics {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if let Ok(guard) = self.cached_analytics.read() {
+            if now_ms.saturating_sub(guard.scanned_at_ms) < 15_000 {
+                return guard.clone();
+            }
+        }
+        self.refresh_analytics()
+    }
+
+    pub async fn set_www_dir(&self, raw_path: &str) -> Result<PathBuf, EngineError> {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Err(EngineError::Runtime(
+                "Path folder www tidak boleh kosong.".into(),
+            ));
+        }
+        let target = PathBuf::from(trimmed);
+        std::fs::create_dir_all(&target).map_err(|e| {
+            EngineError::Runtime(format!(
+                "Tidak bisa membuat/mengakses folder \"{}\": {e}",
+                target.display()
+            ))
+        })?;
+        let _ = seed_default_www_welcome(&target);
+
+        let _guard = self.lifecycle_lock.lock().await;
+        let was_running = self.is_web_running();
+        if was_running {
+            let _ = self.stop_web_unlocked().await;
+        }
+
+        {
+            let mut s = self
+                .settings
+                .write()
+                .map_err(|_| EngineError::Runtime("Gagal membaca pengaturan".into()))?;
+            s.www_dir = Some(target.clone());
+            ConfigStore::save_atomic(&self.paths.config_dir, &s)?;
+        }
+
+        self.log_hub.push(LogEntry::now(
+            ServiceId::Velox,
+            false,
+            format!("Root folder www diubah ke \"{}\"", target.display()),
+        ));
+        let _ = self.refresh_analytics();
+
+        if was_running {
+            self.start_web_unlocked().await?;
+        }
+        Ok(target)
     }
 
     pub fn is_runtime_installed(&self, kind: RuntimeKind) -> bool {
@@ -282,10 +371,13 @@ impl VeloxEngine {
 
         // Bind HTTP port first so a port-80 conflict never leaks a background php-cgi.exe process.
         let bind_addr = SocketAddr::from(([127, 0, 0, 1], http_port));
+        let www_dir = self.effective_www_dir();
+        let _ = std::fs::create_dir_all(&www_dir);
         let handle = LocalWebServer::start(
             bind_addr,
-            self.paths.www_dir.clone(),
+            www_dir,
             self.php_fcgi_addr.clone(),
+            self.traffic.clone(),
             self.log_hub.clone(),
         )
         .await

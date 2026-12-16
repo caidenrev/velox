@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 use velox_engine::runtimes::{BootstrapPhase, DownloadProgress, RuntimeKind};
 
+use crate::icons::IconDownload;
 use crate::views::dashboard::compute_progress_percent;
 
 #[component]
@@ -77,9 +78,10 @@ pub fn RuntimeSetupModal(
                                 disabled: install_busy,
                                 onclick: move |_| handler.call(()),
                                 if install_busy {
-                                    "Sedang Memasang Runtime…"
+                                    span { "Sedang Memasang Runtime..." }
                                 } else {
-                                    "⬇ Install Semua (PHP 8.3 + MySQL) — 1 Klik"
+                                    IconDownload { size: 14 }
+                                    span { "Install Semua (PHP 8.3 + MySQL) — 1 Klik" }
                                 }
                             }
                         }

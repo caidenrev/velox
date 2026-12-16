@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 use velox_engine::config::ThemeMode;
 
+use crate::icons::{IconPlay, IconStop};
 use crate::ActiveTab;
 
 #[component]
@@ -273,9 +274,11 @@ pub fn TopHeader(
                     class: if any_running { "btn-stop-pill" } else { "btn-primary-pill" },
                     onclick: move |_| on_toggle_all_services.call(()),
                     if any_running {
-                        "■ Stop All"
+                        IconStop { size: 12 }
+                        span { "Stop All" }
                     } else {
-                        "▶ Start All"
+                        IconPlay { size: 12 }
+                        span { "Start All" }
                     }
                 }
             }

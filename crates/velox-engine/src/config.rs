@@ -70,7 +70,7 @@ impl VeloxPaths {
     }
 }
 
-fn seed_default_www_welcome(www_dir: &Path) -> Result<(), EngineError> {
+pub fn seed_default_www_welcome(www_dir: &Path) -> Result<(), EngineError> {
     let index_php = www_dir.join("index.php");
     let index_html = www_dir.join("index.html");
     if index_php.exists() || index_html.exists() {
@@ -120,7 +120,7 @@ $dirs = array_filter(glob(__DIR__ . '/*'), 'is_dir');
       <?php else: ?>
         <div class="grid">
           <?php foreach ($dirs as $d): $name = basename($d); ?>
-            <a class="proj" href="/<?= rawurlencode($name) ?>/">📁 <?= htmlspecialchars($name) ?></a>
+            <a class="proj" href="/<?= rawurlencode($name) ?>/"><?= htmlspecialchars($name) ?></a>
           <?php endforeach; ?>
         </div>
       <?php endif; ?>
@@ -142,6 +142,7 @@ pub struct AppSettings {
     pub php_fcgi_port: u16,
     pub idle_sleep_minutes: u32,
     pub theme: ThemeMode,
+    pub www_dir: Option<PathBuf>,
 }
 
 impl Default for AppSettings {
@@ -153,6 +154,7 @@ impl Default for AppSettings {
             php_fcgi_port: 9000,
             idle_sleep_minutes: 15,
             theme: ThemeMode::Light,
+            www_dir: None,
         }
     }
 }

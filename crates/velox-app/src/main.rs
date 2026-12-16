@@ -67,7 +67,16 @@ fn resolve_host_paths() -> Result<VeloxPaths, EngineError> {
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| exe_dir.clone());
-    Ok(VeloxPaths::resolve(&exe_dir, &local_app_data))
+    let mut paths = VeloxPaths::resolve(&exe_dir, &local_app_data);
+
+    // Prefer clean C:\velox\www (like C:\xampp\htdocs / C:\laragon\www) when not in portable mode.
+    if !exe_dir.join("portable.flag").exists() {
+        let preferred_www = PathBuf::from(r"C:\velox\www");
+        if std::fs::create_dir_all(&preferred_www).is_ok() {
+            paths.www_dir = preferred_www;
+        }
+    }
+    Ok(paths)
 }
 
 fn run_studio_window_process(paths: &VeloxPaths) -> Result<(), EngineError> {

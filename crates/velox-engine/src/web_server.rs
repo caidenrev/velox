@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::analytics::HttpTrafficTracker;
 use crate::error::EngineError;
 use crate::fastcgi::{resolve_www_target, FastCgiClient, FastCgiRequest, WwwTarget};
 use crate::log_hub::{LogEntry, LogHub, ServiceId};
@@ -42,6 +43,7 @@ impl LocalWebServer {
         bind_addr: SocketAddr,
         www_dir: PathBuf,
         php_fcgi_addr: Arc<RwLock<Option<SocketAddr>>>,
+        traffic: Arc<HttpTrafficTracker>,
         log_hub: Arc<LogHub>,
     ) -> Result<WebServerHandle, EngineError> {
         let listener = TcpListener::bind(bind_addr).await?;
@@ -83,6 +85,7 @@ impl LocalWebServer {
                         let www = www_arc.clone();
                         let hub = hub_for_loop.clone();
                         let fcgi_slot = php_fcgi_addr.clone();
+                        let traffic_clone = traffic.clone();
                         let mut conn_stop_rx = stop_rx.clone();
                         tokio::spawn(async move {
                             let svc = service_fn(move |req| {
@@ -93,6 +96,7 @@ impl LocalWebServer {
                                     current_fcgi,
                                     server_port,
                                     peer_addr,
+                                    traffic_clone.clone(),
                                     hub.clone(),
                                 )
                             });
@@ -136,6 +140,7 @@ async fn handle_http_request(
     php_fcgi_addr: Option<SocketAddr>,
     server_port: u16,
     peer_addr: SocketAddr,
+    traffic: Arc<HttpTrafficTracker>,
     log_hub: Arc<LogHub>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = req.method().as_str().to_string();
@@ -296,10 +301,12 @@ async fn handle_http_request(
         }
     };
 
+    let status_u16 = resp.status().as_u16();
+    traffic.record(status_u16);
     log_hub.push(LogEntry::now(
         ServiceId::Proxy,
         false,
-        format!("{method} {uri_path} -> {}", resp.status().as_u16()),
+        format!("{method} {uri_path} -> {status_u16}"),
     ));
     Ok(resp)
 }
@@ -370,11 +377,11 @@ fn render_directory_listing(dir_path: &Path, clean_uri: &str) -> String {
     let mut rows = String::new();
     for (is_dir, name) in items {
         let slash = if is_dir { "/" } else { "" };
-        let icon = if is_dir { "📁" } else { "📄" };
+        let tag = if is_dir { "DIR" } else { "FILE" };
         let esc_label = escape_html(&name);
         let enc_href = percent_encode_segment(&name);
         rows.push_str(&format!(
-            "<li><a href=\"{encoded_base}{enc_href}{slash}\">{icon} {esc_label}{slash}</a></li>"
+            "<li><a href=\"{encoded_base}{enc_href}{slash}\"><span style=\"display:inline-block;width:44px;font-size:11px;color:#6B7077;font-weight:600;\">{tag}</span> {esc_label}{slash}</a></li>"
         ));
     }
     if rows.is_empty() {
@@ -430,11 +437,13 @@ mod tests {
         std::fs::write(www.path().join("kuliah/tugas #1%final.html"), "<h1>A</h1>").unwrap();
 
         let php_slot = Arc::new(RwLock::new(None));
+        let traffic = Arc::new(HttpTrafficTracker::new());
         let hub = Arc::new(LogHub::new(32));
         let handle = LocalWebServer::start(
             "127.0.0.1:0".parse().unwrap(),
             www.path().to_path_buf(),
             php_slot.clone(),
+            traffic.clone(),
             hub,
         )
         .await

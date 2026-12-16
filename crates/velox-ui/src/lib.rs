@@ -1,16 +1,18 @@
 pub mod components;
+pub mod icons;
 pub mod views;
 
 use dioxus::prelude::*;
 use velox_engine::{
     config::ThemeMode,
-    desktop_actions::ConfigTarget,
+    desktop_actions::{ConfigTarget, DirectoryTarget},
     ipc::{EngineSnapshot, IpcClient, IpcRequest, IpcResponse},
     runtimes::RuntimeKind,
     supervisor::ServiceState,
 };
 
 use components::{FloatingRail, TopHeader};
+use icons::IconClose;
 use views::{
     dashboard::DashboardView,
     drawers::RuntimeSetupModal,
@@ -45,7 +47,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let mut web_busy = use_signal(|| false);
     let mut maria_busy = use_signal(|| false);
 
-    // Poll snapshot every 1.2s so download progress bars & Live Console Logs feel smooth and real-time.
+    // Poll snapshot every 1.2s so download progress bars, HTTP activity & Live Console Logs stay live.
     {
         let poll_client = client.clone();
         use_future(move || {
@@ -86,7 +88,6 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
-    // Start All / Stop All: if neither PHP nor MySQL is installed, open setup modal gracefully instead of throwing raw error!
     let client_toggle_all = client.clone();
     let on_toggle_all_services = move || {
         if *is_busy.read() || *web_busy.read() || *maria_busy.read() {
@@ -218,11 +219,31 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_open_local_url = client.clone();
+    let trigger_open_local_url = move |url: String| {
+        let c = client_open_local_url.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenLocalUrl(url)).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
     let client_open_www = client.clone();
     let trigger_open_www = move || {
         let c = client_open_www.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenWwwFolder).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_open_dir = client.clone();
+    let trigger_open_dir = move |target: DirectoryTarget| {
+        let c = client_open_dir.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenDirectory(target)).await {
                 status_banner.set(Some(e.to_string()));
             }
         });
@@ -238,12 +259,58 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let client_open_mysql_cli = client.clone();
+    let trigger_open_mysql_cli = move |_| {
+        let cur = snapshot.read().clone();
+        if !cur.mariadb_installed {
+            runtimes_open.set(true);
+            status_banner.set(Some(
+                "MySQL (MariaDB) belum terpasang. Install dulu sebelum membuka MySQL CLI.".into(),
+            ));
+            return;
+        }
+        let c = client_open_mysql_cli.clone();
+        spawn(async move {
+            if let Err(e) = c.call(IpcRequest::OpenMySqlTerminal).await {
+                status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
     let client_open_cfg = client.clone();
     let trigger_open_cfg = move |target: ConfigTarget| {
         let c = client_open_cfg.clone();
         spawn(async move {
             if let Err(e) = c.call(IpcRequest::OpenConfigFile(target)).await {
                 status_banner.set(Some(e.to_string()));
+            }
+        });
+    };
+
+    let client_set_www = client.clone();
+    let trigger_set_www = move |new_path: String| {
+        let c = client_set_www.clone();
+        spawn(async move {
+            match c.call(IpcRequest::SetWwwDir(new_path)).await {
+                Ok(IpcResponse::Snapshot(s)) => {
+                    status_banner.set(Some(format!(
+                        "Lokasi folder www berhasil diubah ke {}",
+                        s.www_dir.display()
+                    )));
+                    snapshot.set(s);
+                }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_refresh_analytics = client.clone();
+    let trigger_refresh_analytics = move |_| {
+        let c = client_refresh_analytics.clone();
+        spawn(async move {
+            if let Ok(IpcResponse::Snapshot(s)) = c.call(IpcRequest::RefreshAnalytics).await {
+                snapshot.set(s);
             }
         });
     };
@@ -354,8 +421,9 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                         button {
                             r#type: "button",
                             class: "btn-outline-pill btn-sm",
+                            aria_label: "Tutup pesan",
                             onclick: move |_| status_banner.set(None),
-                            "✕"
+                            IconClose { size: 13 }
                         }
                     }
                 }
@@ -371,9 +439,14 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             on_toggle_web,
                             on_toggle_mariadb,
                             on_open_web: trigger_open_web,
+                            on_open_local_url: trigger_open_local_url,
                             on_open_www: move |_| open_www_panel(),
+                            on_open_dir: trigger_open_dir,
                             on_open_terminal: trigger_open_term,
+                            on_open_mysql_cli: trigger_open_mysql_cli,
                             on_open_config: trigger_open_cfg,
+                            on_set_www_dir: trigger_set_www,
+                            on_refresh_analytics: trigger_refresh_analytics,
                             on_open_runtimes: move |_| runtimes_open.set(true),
                             on_install_all: trigger_install_all.clone(),
                             on_navigate: move |t| active_tab.set(t),
@@ -393,7 +466,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     ActiveTab::Projects => rsx! {
                         MilestonePreviewCard {
                             title: "Projects (Auto-Domain .test & Sleep Mode Next.js)",
-                            subtitle: "Untuk sekarang kamu sudah bisa langsung menaruh folder project PHP/HTML di Explorer (www) dan membukanya lewat http://localhost. Di Sprint 2, tab ini otomatis memberi domain cantik (*.test + HTTPS) dan Sleep Mode hemat RAM untuk project Next.js/React & Laravel.",
+                            subtitle: "Untuk sekarang kamu sudah bisa langsung menaruh folder project PHP/HTML di C:\\velox\\www dan membukanya lewat http://localhost. Di Sprint 2, tab ini otomatis memberi domain cantik (*.test + HTTPS) dan Sleep Mode hemat RAM untuk project Next.js/React & Laravel.",
                         }
                     },
                     ActiveTab::ApiTester => rsx! {
@@ -405,7 +478,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     ActiveTab::Database => rsx! {
                         MilestonePreviewCard {
                             title: "Database Manager (Pengganti phpMyAdmin)",
-                            subtitle: "Hadir di Sprint 4 — buat database 1 klik, lihat & edit isi tabel MySQL, jalankan SQL query, dan import/export file .sql langsung di dalam aplikasi.",
+                            subtitle: "Hadir di Sprint 4 — buat database 1 klik, lihat & edit isi tabel MySQL, jalankan SQL query, dan import/export file .sql langsung di dalam aplikasi. Untuk sementara kamu sudah bisa pakai tombol MySQL CLI langsung dari Control Panel.",
                         }
                     },
                 }
@@ -440,17 +513,22 @@ fn MilestonePreviewCard(title: &'static str, subtitle: &'static str) -> Element 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use velox_engine::{config::AppSettings, supervisor::ServiceState};
+    use velox_engine::{
+        analytics::{HttpTrafficStats, ProjectStorageItem, WorkspaceAnalytics},
+        config::AppSettings,
+        supervisor::ServiceState,
+    };
 
     fn sample_snapshot() -> EngineSnapshot {
         EngineSnapshot {
             settings: AppSettings::default(),
-            www_dir: std::path::PathBuf::from("D:\\velox-data\\www"),
+            data_root: std::path::PathBuf::from("C:\\Users\\Dev\\AppData\\Local\\Velox"),
+            www_dir: std::path::PathBuf::from("C:\\velox\\www"),
             web_running: false,
             web_bound_port: None,
             daemon_pid: 4242,
-            php_installed: false,
-            mariadb_installed: false,
+            php_installed: true,
+            mariadb_installed: true,
             php_state: ServiceState::Stopped,
             mariadb_state: ServiceState::Stopped,
             proxy_state: ServiceState::Stopped,
@@ -458,11 +536,33 @@ mod tests {
             ports: Vec::new(),
             download_progress: None,
             recent_logs: Vec::new(),
+            analytics: WorkspaceAnalytics {
+                www_total_bytes: 24 * 1024 * 1024,
+                www_project_count: 1,
+                mariadb_data_bytes: 12 * 1024 * 1024,
+                projects: vec![ProjectStorageItem {
+                    name: "belajar-laravel".into(),
+                    path: std::path::PathBuf::from("C:\\velox\\www\\belajar-laravel"),
+                    size_bytes: 24 * 1024 * 1024,
+                    file_count: 320,
+                    has_node_modules: false,
+                    has_vendor: true,
+                    stack_hint: "Laravel".into(),
+                }],
+                scanned_at_ms: 1000,
+            },
+            http_traffic: HttpTrafficStats {
+                total_requests: 12,
+                status_2xx: 11,
+                status_4xx: 1,
+                status_5xx: 0,
+                recent_buckets: [0, 0, 1, 2, 0, 3, 2, 4],
+            },
         }
     }
 
     #[test]
-    fn renders_control_panel_with_xampp_services_laragon_actions_and_live_console() {
+    fn renders_control_panel_with_real_analytics_mysql_cli_and_zero_emojis() {
         let props = StudioAppProps {
             client: IpcClient::new(54321, "test-token".into()),
             initial_snapshot: sample_snapshot(),
@@ -473,21 +573,22 @@ mod tests {
         let html = dioxus_ssr::render(&vdom);
 
         assert!(html.contains("data-theme=\"light\""));
-        assert!(html.contains("bg-[#F3F4F2]"));
-        assert!(html.contains("Control Panel"));
-        assert!(html.contains("Projects"));
-        assert!(html.contains("API Tester"));
-        assert!(html.contains("Database"));
-        assert!(html.contains("Netstat"));
-        assert!(html.contains("Start All"));
-        assert!(html.contains("Web Server"));
-        assert!(html.contains("MySQL"));
-        assert!(html.contains("Explorer (www)"));
-        assert!(html.contains("Terminal"));
-        assert!(html.contains("Live Console Log"));
-        assert!(!html.contains("Rust Daemon RAM"));
-        assert!(!html.contains("Environment Readiness"));
-        assert!(!html.contains("Start Core"));
+        assert!(html.contains("Workspace Storage (www)"));
+        assert!(html.contains("24.0 MB"));
+        assert!(html.contains("Database Storage (MySQL)"));
+        assert!(html.contains("Local HTTP Activity"));
+        assert!(html.contains("MySQL CLI"));
+        assert!(html.contains("Storage Analytics"));
+        assert!(html.contains("Folders &amp; Configs"));
+        assert!(html.contains("C:\\velox\\www"));
+
+        // Strictly zero emoji / slop glyphs in UI
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "UI must use crisp SVG icons, not emoji/symbol `{forbidden}`"
+            );
+        }
     }
 
     #[test]
