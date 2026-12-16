@@ -8,6 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
+use hyper::header::{ACCEPT, HOST};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -15,24 +16,48 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsAcceptor;
 
 use crate::analytics::HttpTrafficTracker;
 use crate::error::EngineError;
-use crate::fastcgi::{resolve_www_target, FastCgiClient, FastCgiRequest, WwwTarget};
+use crate::fastcgi::{resolve_docroot_target, FastCgiClient, FastCgiRequest, WwwTarget};
 use crate::log_hub::{LogEntry, LogHub, ServiceId};
+use crate::projects::{ProjectRecord, ProjectStack};
+use crate::proxy::{is_port_ready, proxy_http_or_ws, SleepWakeController};
+use crate::supervisor::JobSupervisor;
 
 const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
 
+#[derive(Clone)]
+pub struct ProxyRouterContext {
+    pub www_dir: PathBuf,
+    pub php_fcgi_addr: Arc<RwLock<Option<SocketAddr>>>,
+    pub projects: Arc<RwLock<Vec<ProjectRecord>>>,
+    pub sleep_wake: Arc<SleepWakeController>,
+    pub supervisor: Arc<JobSupervisor>,
+    pub traffic: Arc<HttpTrafficTracker>,
+    pub log_hub: Arc<LogHub>,
+}
+
 pub struct WebServerHandle {
     pub bound_addr: SocketAddr,
+    pub https_bound_addr: Option<SocketAddr>,
     stop_tx: watch::Sender<bool>,
-    join: JoinHandle<()>,
+    join_http: JoinHandle<()>,
+    join_https: Option<JoinHandle<()>>,
+    join_reaper: Option<JoinHandle<()>>,
 }
 
 impl WebServerHandle {
     pub async fn stop(self) {
         let _ = self.stop_tx.send(true);
-        let _ = self.join.await;
+        let _ = self.join_http.await;
+        if let Some(j) = self.join_https {
+            let _ = j.await;
+        }
+        if let Some(r) = self.join_reaper {
+            let _ = r.await;
+        }
     }
 }
 
@@ -41,35 +66,161 @@ pub struct LocalWebServer;
 impl LocalWebServer {
     pub async fn start(
         bind_addr: SocketAddr,
-        www_dir: PathBuf,
-        php_fcgi_addr: Arc<RwLock<Option<SocketAddr>>>,
-        traffic: Arc<HttpTrafficTracker>,
-        log_hub: Arc<LogHub>,
+        https_config: Option<(SocketAddr, Arc<rustls::ServerConfig>)>,
+        idle_sleep_minutes: u32,
+        ctx: ProxyRouterContext,
     ) -> Result<WebServerHandle, EngineError> {
         let listener = TcpListener::bind(bind_addr).await?;
         let bound_addr = listener.local_addr()?;
         let server_port = bound_addr.port();
 
-        log_hub.push(LogEntry::now(
+        ctx.log_hub.push(LogEntry::now(
             ServiceId::Proxy,
             false,
             format!(
                 "Web Server aktif di http://localhost:{} (folder: {})",
                 server_port,
-                www_dir.display()
+                ctx.www_dir.display()
             ),
         ));
 
-        let (stop_tx, mut stop_rx) = watch::channel(false);
-        let www_arc = Arc::new(www_dir);
-        let hub_for_loop = log_hub.clone();
+        let (stop_tx, stop_rx) = watch::channel(false);
 
-        let join = tokio::spawn(async move {
+        // Optional HTTPS (:443) listener with dynamic SNI *.test certificates
+        let (https_bound_addr, join_https) = if let Some((https_addr, tls_cfg)) = https_config {
+            match TcpListener::bind(https_addr).await {
+                Ok(https_listener) => {
+                    let actual_https = https_listener.local_addr().ok();
+                    if let Some(a) = actual_https {
+                        ctx.log_hub.push(LogEntry::now(
+                            ServiceId::Proxy,
+                            false,
+                            format!("HTTPS Proxy aktif di https://*.test (port {})", a.port()),
+                        ));
+                    }
+                    let acceptor = TlsAcceptor::from(tls_cfg);
+                    let https_port = actual_https.map(|a| a.port()).unwrap_or(443);
+                    let https_ctx = ctx.clone();
+                    let mut https_stop_rx = stop_rx.clone();
+                    let handle = tokio::spawn(async move {
+                        loop {
+                            tokio::select! {
+                                _ = https_stop_rx.changed() => {
+                                    if *https_stop_rx.borrow() {
+                                        break;
+                                    }
+                                }
+                                accepted = https_listener.accept() => {
+                                    let Ok((stream, peer_addr)) = accepted else {
+                                        continue;
+                                    };
+                                    let acc = acceptor.clone();
+                                    let req_ctx = https_ctx.clone();
+                                    let mut conn_stop = https_stop_rx.clone();
+                                    tokio::spawn(async move {
+                                        let Ok(tls_stream) = acc.accept(stream).await else {
+                                            return;
+                                        };
+                                        let io = TokioIo::new(tls_stream);
+                                        let svc = service_fn(move |req| {
+                                            handle_http_request(
+                                                req,
+                                                req_ctx.clone(),
+                                                https_port,
+                                                peer_addr,
+                                            )
+                                        });
+                                        let conn = http1::Builder::new()
+                                            .serve_connection(io, svc)
+                                            .with_upgrades();
+                                        tokio::pin!(conn);
+                                        let mut shutting_down = false;
+                                        loop {
+                                            tokio::select! {
+                                                res = conn.as_mut() => {
+                                                    let _ = res;
+                                                    break;
+                                                }
+                                                _ = conn_stop.changed(), if !shutting_down => {
+                                                    if *conn_stop.borrow() {
+                                                        shutting_down = true;
+                                                        conn.as_mut().graceful_shutdown();
+                                                    }
+                                                }
+                                                _ = tokio::time::sleep(Duration::from_secs(2)), if shutting_down => {
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    });
+                    (actual_https, Some(handle))
+                }
+                Err(e) => {
+                    ctx.log_hub.push(LogEntry::now(
+                        ServiceId::Proxy,
+                        true,
+                        format!(
+                            "Port HTTPS {} tidak tersedia ({e}) — mode HTTP tetap berjalan normal.",
+                            https_addr.port()
+                        ),
+                    ));
+                    (None, None)
+                }
+            }
+        } else {
+            (None, None)
+        };
+
+        // Background Idle Reaper for Next.js / Vite On-Demand Sleep
+        let join_reaper = if idle_sleep_minutes > 0 {
+            let reaper_ctx = ctx.clone();
+            let mut reaper_stop = stop_rx.clone();
+            let idle_dur = Duration::from_secs((idle_sleep_minutes as u64) * 60);
+            Some(tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(60));
+                tick.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = reaper_stop.changed() => {
+                            if *reaper_stop.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tick.tick() => {
+                            let snapshot_projects = reaper_ctx
+                                .projects
+                                .read()
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
+                            reaper_ctx
+                                .sleep_wake
+                                .reap_idle_projects(
+                                    &snapshot_projects,
+                                    &reaper_ctx.supervisor,
+                                    &reaper_ctx.log_hub,
+                                    idle_dur,
+                                )
+                                .await;
+                        }
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
+        let mut http_stop_rx = stop_rx;
+        let http_ctx = ctx;
+        let join_http = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = stop_rx.changed() => {
-                        if *stop_rx.borrow() {
-                            hub_for_loop.push(LogEntry::now(
+                    _ = http_stop_rx.changed() => {
+                        if *http_stop_rx.borrow() {
+                            http_ctx.log_hub.push(LogEntry::now(
                                 ServiceId::Proxy,
                                 false,
                                 "Web Server dihentikan.".into(),
@@ -82,25 +233,20 @@ impl LocalWebServer {
                             continue;
                         };
                         let io = TokioIo::new(stream);
-                        let www = www_arc.clone();
-                        let hub = hub_for_loop.clone();
-                        let fcgi_slot = php_fcgi_addr.clone();
-                        let traffic_clone = traffic.clone();
-                        let mut conn_stop_rx = stop_rx.clone();
+                        let req_ctx = http_ctx.clone();
+                        let mut conn_stop_rx = http_stop_rx.clone();
                         tokio::spawn(async move {
                             let svc = service_fn(move |req| {
-                                let current_fcgi = fcgi_slot.read().ok().and_then(|g| *g);
                                 handle_http_request(
                                     req,
-                                    www.clone(),
-                                    current_fcgi,
+                                    req_ctx.clone(),
                                     server_port,
                                     peer_addr,
-                                    traffic_clone.clone(),
-                                    hub.clone(),
                                 )
                             });
-                            let conn = http1::Builder::new().serve_connection(io, svc);
+                            let conn = http1::Builder::new()
+                                .serve_connection(io, svc)
+                                .with_upgrades();
                             tokio::pin!(conn);
                             let mut shutting_down = false;
                             loop {
@@ -128,21 +274,141 @@ impl LocalWebServer {
 
         Ok(WebServerHandle {
             bound_addr,
+            https_bound_addr,
             stop_tx,
-            join,
+            join_http,
+            join_https,
+            join_reaper,
         })
     }
 }
 
+fn extract_host_without_port(req: &Request<Incoming>) -> String {
+    req.headers()
+        .get(HOST)
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| req.uri().host())
+        .unwrap_or("localhost")
+        .split(':')
+        .next()
+        .unwrap_or("localhost")
+        .trim()
+        .to_ascii_lowercase()
+}
+
 async fn handle_http_request(
     req: Request<Incoming>,
-    www_dir: Arc<PathBuf>,
-    php_fcgi_addr: Option<SocketAddr>,
+    ctx: ProxyRouterContext,
     server_port: u16,
     peer_addr: SocketAddr,
-    traffic: Arc<HttpTrafficTracker>,
-    log_hub: Arc<LogHub>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
+    let method = req.method().as_str().to_string();
+    let uri_path = req.uri().path().to_string();
+    let host_name = extract_host_without_port(&req);
+
+    let matched_project: Option<ProjectRecord> = ctx
+        .projects
+        .read()
+        .ok()
+        .and_then(|list| list.iter().find(|p| p.domain == host_name).cloned());
+
+    let resp = if let Some(proj) = matched_project {
+        if proj.stack.is_js_runtime() {
+            handle_js_project_request(req, &proj, &ctx).await
+        } else {
+            let is_laravel = proj.stack == ProjectStack::Laravel;
+            handle_php_or_static_request(
+                req,
+                &proj.docroot,
+                is_laravel,
+                &ctx,
+                server_port,
+                peer_addr,
+            )
+            .await
+        }
+    } else {
+        handle_php_or_static_request(req, &ctx.www_dir, false, &ctx, server_port, peer_addr).await
+    };
+
+    let status_u16 = resp.status().as_u16();
+    ctx.traffic.record(status_u16);
+    ctx.log_hub.push(LogEntry::now(
+        ServiceId::Proxy,
+        false,
+        format!("{method} {host_name}{uri_path} -> {status_u16}"),
+    ));
+    Ok(resp)
+}
+
+async fn handle_js_project_request(
+    req: Request<Incoming>,
+    proj: &ProjectRecord,
+    ctx: &ProxyRouterContext,
+) -> Response<Full<Bytes>> {
+    let Some(port) = proj.internal_port else {
+        return html_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "<h2>Port internal project belum dikonfigurasi.</h2>",
+        );
+    };
+
+    if req.uri().path() == "/__velox_wake_status" {
+        let ready = is_port_ready(port).await;
+        let body = format!("{{\"ready\":{ready}}}");
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "application/json; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .body(Full::new(Bytes::from(body)))
+            .unwrap();
+    }
+
+    if is_port_ready(port).await {
+        ctx.sleep_wake.touch_activity(&proj.id);
+        let backend_addr = SocketAddr::from(([127, 0, 0, 1], port));
+        match proxy_http_or_ws(req, backend_addr).await {
+            Ok(resp) => resp,
+            Err(e) => html_response(
+                StatusCode::BAD_GATEWAY,
+                &format!(
+                    "<h2>Gagal meneruskan ke {}</h2><p>{}</p>",
+                    escape_html(&proj.name),
+                    escape_html(&e.to_string())
+                ),
+            ),
+        }
+    } else {
+        let accept = req
+            .headers()
+            .get(ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        ctx.sleep_wake
+            .classify_sleeping_response(
+                proj,
+                accept.as_deref(),
+                Some(&ctx.supervisor),
+                Some(&ctx.log_hub),
+            )
+            .await
+            .unwrap_or_else(|e| {
+                html_response(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("<h2>Gagal membangunkan project</h2><p>{}</p>", escape_html(&e.to_string())),
+                )
+            })
+    }
+}
+
+async fn handle_php_or_static_request(
+    req: Request<Incoming>,
+    docroot: &Path,
+    front_controller_fallback: bool,
+    ctx: &ProxyRouterContext,
+    server_port: u16,
+    peer_addr: SocketAddr,
+) -> Response<Full<Bytes>> {
     let method = req.method().as_str().to_string();
     let uri_path = req.uri().path().to_string();
     let query_string = req.uri().query().unwrap_or("").to_string();
@@ -152,15 +418,15 @@ async fn handle_http_request(
         .map(|pq| pq.as_str().to_string())
         .unwrap_or_else(|| uri_path.clone());
 
-    let resp = match resolve_www_target(&www_dir, &uri_path) {
+    match resolve_docroot_target(docroot, &uri_path, front_controller_fallback) {
         WwwTarget::Forbidden => html_response(
             StatusCode::FORBIDDEN,
-            "<h1>403 Forbidden</h1><p>Akses keluar folder www ditolak.</p>",
+            "<h1>403 Forbidden</h1><p>Akses keluar folder project ditolak.</p>",
         ),
         WwwTarget::NotFound => html_response(
             StatusCode::NOT_FOUND,
             &format!(
-                "<h1>404 Not Found</h1><p>File <code>{}</code> tidak ditemukan di folder <code>www</code>.</p>",
+                "<h1>404 Not Found</h1><p>File <code>{}</code> tidak ditemukan.</p>",
                 escape_html(&uri_path)
             ),
         ),
@@ -204,11 +470,12 @@ async fn handle_http_request(
             script_filename,
             script_name,
         } => {
+            let php_fcgi_addr = ctx.php_fcgi_addr.read().ok().and_then(|g| *g);
             let Some(fcgi_addr) = php_fcgi_addr else {
-                return Ok(html_response(
+                return html_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "<h2>PHP Belum Aktif</h2><p>Buka <b>Velox Control Panel</b> lalu klik <b>Install PHP &amp; MySQL</b> agar file <code>.php</code> bisa dijalankan.</p>",
-                ));
+                );
             };
 
             let content_type = req
@@ -229,25 +496,25 @@ async fn handle_http_request(
                 Ok(collected) => collected.to_bytes(),
                 Err(err) => {
                     if err.downcast_ref::<LengthLimitError>().is_some() {
-                        return Ok(html_response(
+                        return html_response(
                             StatusCode::PAYLOAD_TOO_LARGE,
                             "<h1>413 Payload Too Large</h1><p>Ukuran request melebihi batas upload 64 MB.</p>",
-                        ));
+                        );
                     }
-                    return Ok(html_response(
+                    return html_response(
                         StatusCode::BAD_REQUEST,
                         "<h1>400 Bad Request</h1><p>Koneksi body request terputus sebelum selesai dikirim.</p>",
-                    ));
+                    );
                 }
             };
 
             let fcgi_req = FastCgiRequest {
-                method: method.clone(),
+                method,
                 script_filename,
                 script_name,
                 request_uri: full_uri,
                 query_string,
-                document_root: (*www_dir).clone(),
+                document_root: docroot.to_path_buf(),
                 server_port,
                 remote_addr: Some(peer_addr),
                 content_type,
@@ -258,7 +525,7 @@ async fn handle_http_request(
             match FastCgiClient::execute(fcgi_addr, fcgi_req).await {
                 Ok(fcgi_res) => {
                     if !fcgi_res.stderr.trim().is_empty() {
-                        log_hub.push(LogEntry::now(
+                        ctx.log_hub.push(LogEntry::now(
                             ServiceId::PhpFastCgi,
                             true,
                             fcgi_res.stderr.trim().to_string(),
@@ -284,7 +551,7 @@ async fn handle_http_request(
                     })
                 }
                 Err(e) => {
-                    log_hub.push(LogEntry::now(
+                    ctx.log_hub.push(LogEntry::now(
                         ServiceId::Proxy,
                         true,
                         format!("PHP FastCGI gagal merespons: {e}"),
@@ -299,16 +566,7 @@ async fn handle_http_request(
                 }
             }
         }
-    };
-
-    let status_u16 = resp.status().as_u16();
-    traffic.record(status_u16);
-    log_hub.push(LogEntry::now(
-        ServiceId::Proxy,
-        false,
-        format!("{method} {uri_path} -> {status_u16}"),
-    ));
-    Ok(resp)
+    }
 }
 
 fn html_response(status: StatusCode, body_html: &str) -> Response<Full<Bytes>> {
@@ -439,15 +697,19 @@ mod tests {
         let php_slot = Arc::new(RwLock::new(None));
         let traffic = Arc::new(HttpTrafficTracker::new());
         let hub = Arc::new(LogHub::new(32));
-        let handle = LocalWebServer::start(
-            "127.0.0.1:0".parse().unwrap(),
-            www.path().to_path_buf(),
-            php_slot.clone(),
-            traffic.clone(),
-            hub,
-        )
-        .await
-        .unwrap();
+        let sup = Arc::new(JobSupervisor::new(hub.clone()).unwrap());
+        let ctx = ProxyRouterContext {
+            www_dir: www.path().to_path_buf(),
+            php_fcgi_addr: php_slot.clone(),
+            projects: Arc::new(RwLock::new(Vec::new())),
+            sleep_wake: Arc::new(SleepWakeController::new()),
+            supervisor: sup,
+            traffic,
+            log_hub: hub,
+        };
+        let handle = LocalWebServer::start("127.0.0.1:0".parse().unwrap(), None, 0, ctx)
+            .await
+            .unwrap();
 
         let base = format!("http://{}", handle.bound_addr);
         let client = reqwest::Client::builder()
@@ -456,12 +718,10 @@ mod tests {
             .build()
             .unwrap();
 
-        // 1. Static file
         let ok_resp = client.get(format!("{base}/hello.txt")).send().await.unwrap();
         assert_eq!(ok_resp.status(), 200);
         assert_eq!(ok_resp.text().await.unwrap(), "halo-velox");
 
-        // 2. Trailing-slash redirect preserving query string
         let redir = client
             .get(format!("{base}/kuliah?nim=123"))
             .send()
@@ -473,7 +733,6 @@ mod tests {
             "/kuliah/?nim=123"
         );
 
-        // 3. Directory listing percent-encodes #, %, spaces in href
         let listing = client
             .get(format!("{base}/kuliah/"))
             .send()
@@ -482,12 +741,8 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert!(
-            listing.contains("href=\"/kuliah/tugas%20%231%25final.html\""),
-            "expected percent-encoded href, got: {listing}"
-        );
+        assert!(listing.contains("href=\"/kuliah/tugas%20%231%25final.html\""));
 
-        // 4. Before PHP installed -> 503; hot-plugging php_slot -> 200 live without restarting server!
         let pre_php = client.get(format!("{base}/")).send().await.unwrap();
         assert_eq!(pre_php.status(), 503);
 
@@ -510,7 +765,6 @@ mod tests {
         assert_eq!(post_php.status(), 200);
         assert_eq!(post_php.text().await.unwrap(), "hot-plugged-php");
 
-        // 5. Raw path traversal & drive prefix escape over socket -> 403
         for attack in ["/../secret", "/C:/Windows/win.ini", "/index.php::$DATA"] {
             let mut raw_sock = tokio::net::TcpStream::connect(handle.bound_addr)
                 .await

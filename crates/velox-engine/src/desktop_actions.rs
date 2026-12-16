@@ -160,9 +160,19 @@ pub fn open_web_browser(http_port: u16) -> Result<(), EngineError> {
 }
 
 pub fn open_local_url(url: &str) -> Result<(), EngineError> {
-    if !url.starts_with("http://localhost") && !url.starts_with("https://localhost") {
+    let is_localhost = url.starts_with("http://localhost") || url.starts_with("https://localhost");
+    let is_local_test = (url.starts_with("http://") || url.starts_with("https://"))
+        && url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .and_then(|host| host.split(':').next())
+            .is_some_and(|h| h.ends_with(".test"));
+
+    if !is_localhost && !is_local_test {
         return Err(EngineError::Runtime(
-            "Hanya URL localhost yang diizinkan untuk dibuka langsung.".into(),
+            "Hanya URL localhost atau domain lokal *.test yang diizinkan untuk dibuka langsung."
+                .into(),
         ));
     }
     Command::new("cmd.exe")
