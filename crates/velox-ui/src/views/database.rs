@@ -5,8 +5,8 @@ use velox_engine::{
     analytics::format_bytes,
     config::ThemeMode,
     db_studio::{
-        erd_edge_geometry, CreateColumnDraft, DatabaseEntry, ErdSchema, RawSqlOutcome, TablePage,
-        TableSummary,
+        erd_edge_geometry, CreateColumnDraft, DatabaseEntry, ErdRelation, ErdSchema, RawSqlOutcome,
+        TablePage, TableSummary,
     },
     ipc::{IpcClient, IpcRequest, IpcResponse},
 };
@@ -14,6 +14,35 @@ use velox_engine::{
 use crate::icons::{
     IconClose, IconDatabase, IconDownload, IconPlay, IconRefresh, IconSliders, IconTerminal,
 };
+
+#[derive(Debug, Clone, PartialEq)]
+struct ErdTableDrag {
+    table_name: String,
+    start_client_x: f64,
+    start_client_y: f64,
+    orig_x: f32,
+    orig_y: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ErdConnectDrag {
+    from_table: String,
+    from_column: String,
+    start_x: f32,
+    start_y: f32,
+    cur_x: f32,
+    cur_y: f32,
+    start_client_x: f64,
+    start_client_y: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingErdRelation {
+    from_table: String,
+    from_column: String,
+    to_table: String,
+    to_column: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DbWorkspaceTab {
@@ -50,9 +79,16 @@ pub fn DatabaseView(
     let mut sql_outcome = use_signal(|| None::<RawSqlOutcome>);
     let mut is_running_sql = use_signal(|| false);
 
-    // Auto-ERD state
+    // Auto-ERD & Interactive Drag/Connect state
     let mut erd_schema = use_signal(|| None::<ErdSchema>);
     let mut erd_zoom = use_signal(|| 100u32);
+    let mut erd_drag_table = use_signal(|| None::<ErdTableDrag>);
+    let mut erd_connect_drag = use_signal(|| None::<ErdConnectDrag>);
+    let mut erd_hover_target = use_signal(|| None::<(String, String)>);
+    let mut erd_pending_rel = use_signal(|| None::<PendingErdRelation>);
+    let mut erd_on_delete = use_signal(|| "CASCADE".to_string());
+    let mut erd_selected_rel = use_signal(|| None::<usize>);
+    let mut erd_saving_rel = use_signal(|| false);
 
     // Workspace forms (full-page tabs instead of cramped popups)
     let mut new_db_name = use_signal(String::new);
@@ -374,6 +410,8 @@ pub fn DatabaseView(
     let c_delete_row = client.clone();
     let c_import_sql = client.clone();
     let c_export_sql = client.clone();
+    let c_erd_fk = client.clone();
+    let c_erd_drop_fk = client.clone();
 
     let sel_create_db = select_database.clone();
     let sel_create_tbl = select_database.clone();
@@ -882,11 +920,14 @@ pub fn DatabaseView(
                                 div { class: "mt-4",
                                     div { class: "section-header-inline",
                                         div { class: "service-title-line",
-                                            span { class: "font-semibold text-sm", "Auto-Generated Entity-Relationship Diagram (ERD)" }
+                                            span { class: "font-semibold text-sm", "Interactive ERD Diagram" }
                                             if let Some(ref schema) = *erd_schema.read() {
                                                 span { class: "port-chip tabular-nums",
-                                                    "{schema.tables.len()} tabel · {schema.relations.len()} relasi FK"
+                                                    "{schema.tables.len()} tabel · {schema.relations.len()} relasi"
                                                 }
+                                            }
+                                            span { class: "muted-text text-xs",
+                                                "Drag header kartu untuk geser · Drag titik kolom untuk tarik garis relasi"
                                             }
                                         }
                                         div { class: "row-actions",
@@ -914,7 +955,7 @@ pub fn DatabaseView(
                                                 class: "btn-outline-pill btn-sm",
                                                 onclick: trigger_refresh_erd,
                                                 IconRefresh { size: 12 }
-                                                span { "Refresh" }
+                                                span { "Reset Posisi" }
                                             }
                                             button {
                                                 r#type: "button",
@@ -922,6 +963,222 @@ pub fn DatabaseView(
                                                 onclick: trigger_export_erd,
                                                 IconDownload { size: 12 }
                                                 span { "Export SVG" }
+                                            }
+                                        }
+                                    }
+
+                                    // Inline bar: Confirm new dragged relation (Create Foreign Key or Visual Link)
+                                    if let Some(pending) = erd_pending_rel.read().clone() {
+                                        {
+                                            let p_fk = pending.clone();
+                                            let p_vis = pending.clone();
+                                            let c_fk = c_erd_fk.clone();
+                                            rsx! {
+                                                div { class: "erd-action-bar mt-3",
+                                                    div { class: "service-title-line",
+                                                        span { class: "badge-green", "Relasi Baru" }
+                                                        span { class: "font-mono text-xs font-semibold",
+                                                            "{pending.from_table}.{pending.from_column} → {pending.to_table}.{pending.to_column}"
+                                                        }
+                                                    }
+                                                    div { class: "row-actions",
+                                                        select {
+                                                            class: "velox-select erd-fk-select",
+                                                            value: "{erd_on_delete}",
+                                                            onchange: move |e| erd_on_delete.set(e.value()),
+                                                            option { value: "CASCADE", "ON DELETE CASCADE" }
+                                                            option { value: "SET NULL", "ON DELETE SET NULL" }
+                                                            option { value: "RESTRICT", "ON DELETE RESTRICT" }
+                                                            option { value: "NO ACTION", "ON DELETE NO ACTION" }
+                                                        }
+                                                        button {
+                                                            r#type: "button",
+                                                            class: "btn-primary-pill btn-sm",
+                                                            disabled: *erd_saving_rel.read(),
+                                                            onclick: move |_| {
+                                                                let Some(db) = selected_db.read().clone() else { return; };
+                                                                let on_del = erd_on_delete.read().clone();
+                                                                let p = p_fk.clone();
+                                                                let c = c_fk.clone();
+                                                                let saved_positions: Vec<(String, f32, f32)> = erd_schema
+                                                                    .read()
+                                                                    .as_ref()
+                                                                    .map(|s| s.tables.iter().map(|t| (t.name.clone(), t.x, t.y)).collect())
+                                                                    .unwrap_or_default();
+                                                                let fk_name = format!(
+                                                                    "fk_{}_{}",
+                                                                    p.from_table.chars().take(24).collect::<String>(),
+                                                                    p.from_column.chars().take(24).collect::<String>()
+                                                                );
+                                                                let sql = format!(
+                                                                    "ALTER TABLE `{}` ADD CONSTRAINT `{}` FOREIGN KEY (`{}`) REFERENCES `{}` (`{}`) ON DELETE {} ON UPDATE CASCADE;",
+                                                                    p.from_table.replace('`', "``"),
+                                                                    fk_name.replace('`', "``"),
+                                                                    p.from_column.replace('`', "``"),
+                                                                    p.to_table.replace('`', "``"),
+                                                                    p.to_column.replace('`', "``"),
+                                                                    on_del
+                                                                );
+                                                                erd_saving_rel.set(true);
+                                                                spawn(async move {
+                                                                    match c.call(IpcRequest::DbExecuteRawSql {
+                                                                        database: Some(db.clone()),
+                                                                        sql,
+                                                                    }).await {
+                                                                        Ok(_) => {
+                                                                            erd_pending_rel.set(None);
+                                                                            db_notice.set(Some(format!(
+                                                                                "Foreign Key `{fk_name}` berhasil dibuat ({}.{} → {}.{}).",
+                                                                                p.from_table, p.from_column, p.to_table, p.to_column
+                                                                            )));
+                                                                            if let Ok(IpcResponse::ErdSchema(mut fresh)) =
+                                                                                c.call(IpcRequest::DbGetErdSchema(db)).await
+                                                                            {
+                                                                                for tbl in &mut fresh.tables {
+                                                                                    if let Some((_, px, py)) = saved_positions.iter().find(|(n, _, _)| n == &tbl.name) {
+                                                                                        tbl.x = *px;
+                                                                                        tbl.y = *py;
+                                                                                    }
+                                                                                }
+                                                                                erd_schema.set(Some(fresh));
+                                                                            }
+                                                                        }
+                                                                        Err(e) => {
+                                                                            db_notice.set(Some(format!(
+                                                                                "Gagal buat FK di MySQL (pastikan tipe kolom sama & tabel InnoDB, atau klik Link Visual): {e}"
+                                                                            )));
+                                                                        }
+                                                                    }
+                                                                    erd_saving_rel.set(false);
+                                                                });
+                                                            },
+                                                            if *erd_saving_rel.read() {
+                                                                "Menyimpan..."
+                                                            } else {
+                                                                "Buat Foreign Key"
+                                                            }
+                                                        }
+                                                        button {
+                                                            r#type: "button",
+                                                            class: "btn-outline-pill btn-sm",
+                                                            onclick: move |_| {
+                                                                let p = p_vis.clone();
+                                                                if let Some(ref mut s) = *erd_schema.write() {
+                                                                    let cname = format!("visual_{}_{}", p.from_table, p.from_column);
+                                                                    if !s.relations.iter().any(|r| {
+                                                                        r.from_table == p.from_table
+                                                                            && r.from_column == p.from_column
+                                                                            && r.to_table == p.to_table
+                                                                            && r.to_column == p.to_column
+                                                                    }) {
+                                                                        s.relations.push(ErdRelation {
+                                                                            constraint_name: cname,
+                                                                            from_table: p.from_table.clone(),
+                                                                            from_column: p.from_column.clone(),
+                                                                            to_table: p.to_table.clone(),
+                                                                            to_column: p.to_column.clone(),
+                                                                        });
+                                                                    }
+                                                                    if let Some(ft) = s.tables.iter_mut().find(|t| t.name == p.from_table) {
+                                                                        if let Some(fc) = ft.columns.iter_mut().find(|c| c.name == p.from_column) {
+                                                                            fc.is_fk = true;
+                                                                        }
+                                                                    }
+                                                                }
+                                                                erd_pending_rel.set(None);
+                                                                db_notice.set(Some("Garis relasi visual ditambahkan ke ERD.".into()));
+                                                            },
+                                                            "Link Visual Saja"
+                                                        }
+                                                        button {
+                                                            r#type: "button",
+                                                            class: "btn-outline-pill btn-sm",
+                                                            onclick: move |_| erd_pending_rel.set(None),
+                                                            "Batal"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Inline bar: Inspect or drop a clicked relation edge
+                                    if let Some(sel_idx) = *erd_selected_rel.read() {
+                                        if let Some(rel) = erd_schema.read().as_ref().and_then(|s| s.relations.get(sel_idx).cloned()) {
+                                            {
+                                                let rel_drop = rel.clone();
+                                                let c_drop = c_erd_drop_fk.clone();
+                                                let is_visual = rel.constraint_name.starts_with("visual_");
+                                                rsx! {
+                                                    div { class: "erd-action-bar mt-3",
+                                                        div { class: "service-title-line",
+                                                            span { class: "port-chip", "{rel.constraint_name}" }
+                                                            span { class: "font-mono text-xs font-semibold",
+                                                                "{rel.from_table}.{rel.from_column} → {rel.to_table}.{rel.to_column}"
+                                                            }
+                                                        }
+                                                        div { class: "row-actions",
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-danger-pill btn-sm",
+                                                                onclick: move |_| {
+                                                                    if is_visual {
+                                                                        if let Some(ref mut s) = *erd_schema.write() {
+                                                                            if sel_idx < s.relations.len() {
+                                                                                s.relations.remove(sel_idx);
+                                                                            }
+                                                                        }
+                                                                        erd_selected_rel.set(None);
+                                                                        return;
+                                                                    }
+                                                                    let Some(db) = selected_db.read().clone() else { return; };
+                                                                    let r = rel_drop.clone();
+                                                                    let c = c_drop.clone();
+                                                                    let saved_positions: Vec<(String, f32, f32)> = erd_schema
+                                                                        .read()
+                                                                        .as_ref()
+                                                                        .map(|s| s.tables.iter().map(|t| (t.name.clone(), t.x, t.y)).collect())
+                                                                        .unwrap_or_default();
+                                                                    let sql = format!(
+                                                                        "ALTER TABLE `{}` DROP FOREIGN KEY `{}`;",
+                                                                        r.from_table.replace('`', "``"),
+                                                                        r.constraint_name.replace('`', "``"),
+                                                                    );
+                                                                    spawn(async move {
+                                                                        match c.call(IpcRequest::DbExecuteRawSql {
+                                                                            database: Some(db.clone()),
+                                                                            sql,
+                                                                        }).await {
+                                                                            Ok(_) => {
+                                                                                erd_selected_rel.set(None);
+                                                                                db_notice.set(Some(format!("Foreign Key `{}` berhasil dihapus.", r.constraint_name)));
+                                                                                if let Ok(IpcResponse::ErdSchema(mut fresh)) =
+                                                                                    c.call(IpcRequest::DbGetErdSchema(db)).await
+                                                                                {
+                                                                                    for tbl in &mut fresh.tables {
+                                                                                        if let Some((_, px, py)) = saved_positions.iter().find(|(n, _, _)| n == &tbl.name) {
+                                                                                            tbl.x = *px;
+                                                                                            tbl.y = *py;
+                                                                                        }
+                                                                                    }
+                                                                                    erd_schema.set(Some(fresh));
+                                                                                }
+                                                                            }
+                                                                            Err(e) => db_notice.set(Some(e.to_string())),
+                                                                        }
+                                                                    });
+                                                                },
+                                                                if is_visual { "Hapus Link Visual" } else { "Hapus Foreign Key" }
+                                                            }
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-outline-pill btn-sm",
+                                                                onclick: move |_| erd_selected_rel.set(None),
+                                                                "Tutup"
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -936,14 +1193,87 @@ pub fn DatabaseView(
                                                 let scale = (*erd_zoom.read() as f32) / 100.0;
                                                 let scaled_w = schema.canvas_width * scale;
                                                 let scaled_h = schema.canvas_height * scale;
+                                                let is_dragging_any = erd_drag_table.read().is_some();
+                                                let is_connecting = erd_connect_drag.read().is_some();
+                                                let connect_preview = erd_connect_drag.read().clone();
+                                                let hover_target = erd_hover_target.read().clone();
+                                                let selected_rel_idx = *erd_selected_rel.read();
+                                                let svg_cursor_cls = if is_dragging_any {
+                                                    "erd-svg erd-svg-grabbing"
+                                                } else if is_connecting {
+                                                    "erd-svg erd-svg-connecting"
+                                                } else {
+                                                    "erd-svg"
+                                                };
                                                 rsx! {
                                                     div { class: "erd-canvas-wrap",
                                                         div {
                                                             class: "erd-svg-box",
                                                             svg {
+                                                                class: "{svg_cursor_cls}",
                                                                 width: "{scaled_w}",
                                                                 height: "{scaled_h}",
                                                                 view_box: "0 0 {schema.canvas_width} {schema.canvas_height}",
+                                                                onmousemove: move |e| {
+                                                                    let coords = e.client_coordinates();
+                                                                    let cur_drag = erd_drag_table.read().clone();
+                                                                    if let Some(drag) = cur_drag {
+                                                                        let dx = ((coords.x - drag.start_client_x) as f32) / scale;
+                                                                        let dy = ((coords.y - drag.start_client_y) as f32) / scale;
+                                                                        let nx = (drag.orig_x + dx).max(16.0);
+                                                                        let ny = (drag.orig_y + dy).max(16.0);
+                                                                        if let Some(ref mut s) = *erd_schema.write() {
+                                                                            let mut needed_w = s.canvas_width;
+                                                                            let mut needed_h = s.canvas_height;
+                                                                            if let Some(t) = s.tables.iter_mut().find(|t| t.name == drag.table_name) {
+                                                                                t.x = nx;
+                                                                                t.y = ny;
+                                                                                needed_w = needed_w.max(t.x + t.width + 64.0);
+                                                                                needed_h = needed_h.max(t.y + t.height + 64.0);
+                                                                            }
+                                                                            s.canvas_width = needed_w;
+                                                                            s.canvas_height = needed_h;
+                                                                        }
+                                                                    } else {
+                                                                        let cur_conn = erd_connect_drag.read().clone();
+                                                                        if let Some(mut conn) = cur_conn {
+                                                                            let dx = ((coords.x - conn.start_client_x) as f32) / scale;
+                                                                            let dy = ((coords.y - conn.start_client_y) as f32) / scale;
+                                                                            conn.cur_x = conn.start_x + dx;
+                                                                            conn.cur_y = conn.start_y + dy;
+                                                                            erd_connect_drag.set(Some(conn));
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onmouseup: move |_| {
+                                                                    let has_drag = erd_drag_table.read().is_some();
+                                                                    if has_drag {
+                                                                        erd_drag_table.set(None);
+                                                                    }
+                                                                    let cur_conn = erd_connect_drag.read().clone();
+                                                                    if let Some(conn) = cur_conn {
+                                                                        let target = erd_hover_target.read().clone();
+                                                                        if let Some((to_t, to_c)) = target {
+                                                                            if !(to_t == conn.from_table && to_c == conn.from_column) {
+                                                                                erd_pending_rel.set(Some(PendingErdRelation {
+                                                                                    from_table: conn.from_table,
+                                                                                    from_column: conn.from_column,
+                                                                                    to_table: to_t,
+                                                                                    to_column: to_c,
+                                                                                }));
+                                                                                erd_selected_rel.set(None);
+                                                                            }
+                                                                        }
+                                                                        erd_connect_drag.set(None);
+                                                                        erd_hover_target.set(None);
+                                                                    }
+                                                                },
+                                                                onmouseleave: move |_| {
+                                                                    erd_drag_table.set(None);
+                                                                    erd_connect_drag.set(None);
+                                                                    erd_hover_target.set(None);
+                                                                },
+
                                                                 // FK Bezier relationship curves
                                                                 for (r_idx, rel) in schema.relations.iter().enumerate() {
                                                                     if let (Some(from_node), Some(to_node)) = (
@@ -952,24 +1282,71 @@ pub fn DatabaseView(
                                                                     ) {
                                                                         {
                                                                             let (x1, y1, c1, c2, x2, y2) = erd_edge_geometry(from_node, to_node, rel);
+                                                                            let is_sel = selected_rel_idx == Some(r_idx);
+                                                                            let stroke_col = if is_sel { "#22C55E" } else { "#6B7077" };
+                                                                            let stroke_w = if is_sel { "2.6" } else { "1.85" };
                                                                             rsx! {
-                                                                                g { key: "rel-{r_idx}", class: "erd-edge-group",
+                                                                                g {
+                                                                                    key: "rel-{r_idx}",
+                                                                                    class: "erd-edge-group",
+                                                                                    onclick: move |e| {
+                                                                                        e.stop_propagation();
+                                                                                        erd_selected_rel.set(Some(r_idx));
+                                                                                    },
+                                                                                    // Wide transparent hit area so edges are easy to click
+                                                                                    path {
+                                                                                        d: "M {x1} {y1} C {c1} {y1}, {c2} {y2}, {x2} {y2}",
+                                                                                        fill: "none",
+                                                                                        stroke: "transparent",
+                                                                                        stroke_width: "12",
+                                                                                    }
                                                                                     path {
                                                                                         class: "erd-edge-path",
                                                                                         d: "M {x1} {y1} C {c1} {y1}, {c2} {y2}, {x2} {y2}",
                                                                                         fill: "none",
-                                                                                        stroke: "#6B7077",
-                                                                                        stroke_width: "1.75",
+                                                                                        stroke: "{stroke_col}",
+                                                                                        stroke_width: "{stroke_w}",
                                                                                     }
-                                                                                    circle { class: "erd-dot", cx: "{x1}", cy: "{y1}", r: "3.5", fill: "#F59E0B" }
-                                                                                    circle { class: "erd-dot", cx: "{x2}", cy: "{y2}", r: "3.5", fill: "#22C55E" }
+                                                                                    circle { class: "erd-dot", cx: "{x1}", cy: "{y1}", r: "4", fill: "#F59E0B" }
+                                                                                    circle { class: "erd-dot", cx: "{x2}", cy: "{y2}", r: "4", fill: "#22C55E" }
                                                                                 }
                                                                             }
                                                                         }
                                                                     }
                                                                 }
 
-                                                                // Table entity cards (theme-aware Light & Dark + staggered entrance)
+                                                                // Live rubber-band wire while dragging from a column port
+                                                                if let Some(conn) = connect_preview {
+                                                                    {
+                                                                        let dx = (conn.cur_x - conn.start_x).abs().max(48.0) * 0.55;
+                                                                        let c1 = if conn.cur_x >= conn.start_x {
+                                                                            conn.start_x + dx
+                                                                        } else {
+                                                                            conn.start_x - dx
+                                                                        };
+                                                                        let c2 = if conn.cur_x >= conn.start_x {
+                                                                            conn.cur_x - dx
+                                                                        } else {
+                                                                            conn.cur_x + dx
+                                                                        };
+                                                                        rsx! {
+                                                                            g { class: "erd-wire-preview",
+                                                                                path {
+                                                                                    class: "erd-wire-path",
+                                                                                    d: "M {conn.start_x} {conn.start_y} C {c1} {conn.start_y}, {c2} {conn.cur_y}, {conn.cur_x} {conn.cur_y}",
+                                                                                    fill: "none",
+                                                                                    stroke: "#22C55E",
+                                                                                    stroke_width: "2.4",
+                                                                                    stroke_dasharray: "6 5",
+                                                                                }
+                                                                                circle { cx: "{conn.start_x}", cy: "{conn.start_y}", r: "5", fill: "#F59E0B" }
+                                                                                circle { cx: "{conn.cur_x}", cy: "{conn.cur_y}", r: "5.5", fill: "#22C55E" }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                // Table entity cards (draggable by header + column connection ports)
                                                                 for (t_idx, tbl) in schema.tables.iter().enumerate() {
                                                                     {
                                                                         let is_dark = theme == ThemeMode::Dark;
@@ -977,10 +1354,18 @@ pub fn DatabaseView(
                                                                         let card_stroke = if is_dark { "rgba(255,255,255,0.14)" } else { "rgba(0,0,0,0.12)" };
                                                                         let type_fill = if is_dark { "#9CA3AF" } else { "#6B7280" };
                                                                         let delay_ms = (t_idx.min(10)) * 45;
+                                                                        let t_name_drag = tbl.name.clone();
+                                                                        let t_x = tbl.x;
+                                                                        let t_y = tbl.y;
+                                                                        let t_w = tbl.width;
+                                                                        let is_this_dragged = erd_drag_table
+                                                                            .read()
+                                                                            .as_ref()
+                                                                            .is_some_and(|d| d.table_name == tbl.name);
                                                                         rsx! {
                                                                             g {
                                                                                 key: "tbl-{tbl.name}",
-                                                                                class: "erd-node-group",
+                                                                                class: if is_this_dragged { "erd-node-group erd-node-dragging" } else { "erd-node-group" },
                                                                                 style: "animation-delay: {delay_ms}ms;",
                                                                                 rect {
                                                                                     x: "{tbl.x}",
@@ -989,28 +1374,51 @@ pub fn DatabaseView(
                                                                                     height: "{tbl.height}",
                                                                                     rx: "12",
                                                                                     fill: "{card_fill}",
-                                                                                    stroke: "{card_stroke}",
-                                                                                    stroke_width: "1",
+                                                                                    stroke: if is_this_dragged { "#22C55E" } else { "{card_stroke}" },
+                                                                                    stroke_width: if is_this_dragged { "1.8" } else { "1" },
                                                                                 }
-                                                                                rect {
-                                                                                    x: "{tbl.x}",
-                                                                                    y: "{tbl.y}",
-                                                                                    width: "{tbl.width}",
-                                                                                    height: "36",
-                                                                                    rx: "12",
-                                                                                    fill: "#141517",
+                                                                                // Draggable card header bar
+                                                                                g {
+                                                                                    class: "erd-card-header",
+                                                                                    onmousedown: move |e| {
+                                                                                        e.stop_propagation();
+                                                                                        let coords = e.client_coordinates();
+                                                                                        erd_drag_table.set(Some(ErdTableDrag {
+                                                                                            table_name: t_name_drag.clone(),
+                                                                                            start_client_x: coords.x,
+                                                                                            start_client_y: coords.y,
+                                                                                            orig_x: t_x,
+                                                                                            orig_y: t_y,
+                                                                                        }));
+                                                                                    },
+                                                                                    rect {
+                                                                                        x: "{tbl.x}",
+                                                                                        y: "{tbl.y}",
+                                                                                        width: "{tbl.width}",
+                                                                                        height: "36",
+                                                                                        rx: "12",
+                                                                                        fill: "#141517",
+                                                                                    }
+                                                                                    text {
+                                                                                        x: "{tbl.x + 12.0}",
+                                                                                        y: "{tbl.y + 23.0}",
+                                                                                        fill: "#FFFFFF",
+                                                                                        font_size: "13",
+                                                                                        font_weight: "600",
+                                                                                        "{tbl.name}"
+                                                                                    }
+                                                                                    // 6-dot grab handle indicator on header right
+                                                                                    circle { cx: "{tbl.x + tbl.width - 22.0}", cy: "{tbl.y + 15.0}", r: "1.4", fill: "rgba(255,255,255,0.45)" }
+                                                                                    circle { cx: "{tbl.x + tbl.width - 16.0}", cy: "{tbl.y + 15.0}", r: "1.4", fill: "rgba(255,255,255,0.45)" }
+                                                                                    circle { cx: "{tbl.x + tbl.width - 22.0}", cy: "{tbl.y + 21.0}", r: "1.4", fill: "rgba(255,255,255,0.45)" }
+                                                                                    circle { cx: "{tbl.x + tbl.width - 16.0}", cy: "{tbl.y + 21.0}", r: "1.4", fill: "rgba(255,255,255,0.45)" }
                                                                                 }
-                                                                                text {
-                                                                                    x: "{tbl.x + 12.0}",
-                                                                                    y: "{tbl.y + 23.0}",
-                                                                                    fill: "#FFFFFF",
-                                                                                    font_size: "13",
-                                                                                    font_weight: "600",
-                                                                                    "{tbl.name}"
-                                                                                }
+
                                                                                 for (c_idx, col) in tbl.columns.iter().enumerate() {
                                                                                     {
-                                                                                        let cy = tbl.y + 38.0 + (c_idx as f32) * 24.0 + 16.0;
+                                                                                        let row_top = tbl.y + 38.0 + (c_idx as f32) * 24.0;
+                                                                                        let cy = row_top + 16.0;
+                                                                                        let port_y = row_top + 12.0;
                                                                                         let prefix = match (col.is_pk, col.is_fk) {
                                                                                             (true, true) => "PK/FK · ",
                                                                                             (true, false) => "PK · ",
@@ -1026,22 +1434,97 @@ pub fn DatabaseView(
                                                                                         } else {
                                                                                             "#141517"
                                                                                         };
+                                                                                        let is_hovered = hover_target
+                                                                                            .as_ref()
+                                                                                            .is_some_and(|(ht, hc)| ht == &tbl.name && hc == &col.name);
+                                                                                        let row_hover_fill = if is_hovered {
+                                                                                            if is_dark { "rgba(34, 197, 94, 0.22)" } else { "rgba(34, 197, 94, 0.14)" }
+                                                                                        } else {
+                                                                                            "transparent"
+                                                                                        };
+                                                                                        let tn_enter = tbl.name.clone();
+                                                                                        let cn_enter = col.name.clone();
+                                                                                        let tn_left = tbl.name.clone();
+                                                                                        let cn_left = col.name.clone();
+                                                                                        let tn_right = tbl.name.clone();
+                                                                                        let cn_right = col.name.clone();
                                                                                         rsx! {
-                                                                                            g { key: "ec-{c_idx}",
+                                                                                            g {
+                                                                                                key: "ec-{c_idx}",
+                                                                                                class: "erd-col-row",
+                                                                                                onmouseenter: move |_| {
+                                                                                                    if erd_connect_drag.read().is_some() {
+                                                                                                        erd_hover_target.set(Some((tn_enter.clone(), cn_enter.clone())));
+                                                                                                    }
+                                                                                                },
+                                                                                                onmouseleave: move |_| {
+                                                                                                    if erd_connect_drag.read().is_some() {
+                                                                                                        erd_hover_target.set(None);
+                                                                                                    }
+                                                                                                },
+                                                                                                rect {
+                                                                                                    x: "{tbl.x + 2.0}",
+                                                                                                    y: "{row_top}",
+                                                                                                    width: "{tbl.width - 4.0}",
+                                                                                                    height: "24",
+                                                                                                    rx: "6",
+                                                                                                    fill: "{row_hover_fill}",
+                                                                                                }
                                                                                                 text {
-                                                                                                    x: "{tbl.x + 12.0}",
+                                                                                                    x: "{tbl.x + 14.0}",
                                                                                                     y: "{cy}",
                                                                                                     fill: "{col_color}",
                                                                                                     font_size: "11.5",
                                                                                                     "{prefix}{col.name}"
                                                                                                 }
                                                                                                 text {
-                                                                                                    x: "{tbl.x + tbl.width - 12.0}",
+                                                                                                    x: "{tbl.x + tbl.width - 14.0}",
                                                                                                     y: "{cy}",
                                                                                                     text_anchor: "end",
                                                                                                     fill: "{type_fill}",
                                                                                                     font_size: "10.5",
                                                                                                     "{col.data_type}"
+                                                                                                }
+                                                                                                // Left connection port
+                                                                                                g {
+                                                                                                    class: if is_connecting || is_hovered { "erd-port erd-port-visible" } else { "erd-port" },
+                                                                                                    onmousedown: move |e| {
+                                                                                                        e.stop_propagation();
+                                                                                                        let coords = e.client_coordinates();
+                                                                                                        erd_connect_drag.set(Some(ErdConnectDrag {
+                                                                                                            from_table: tn_left.clone(),
+                                                                                                            from_column: cn_left.clone(),
+                                                                                                            start_x: t_x,
+                                                                                                            start_y: port_y,
+                                                                                                            cur_x: t_x,
+                                                                                                            cur_y: port_y,
+                                                                                                            start_client_x: coords.x,
+                                                                                                            start_client_y: coords.y,
+                                                                                                        }));
+                                                                                                    },
+                                                                                                    circle { cx: "{t_x}", cy: "{port_y}", r: "10", fill: "transparent" }
+                                                                                                    circle { class: "erd-port-dot", cx: "{t_x}", cy: "{port_y}", r: "4.5" }
+                                                                                                }
+                                                                                                // Right connection port
+                                                                                                g {
+                                                                                                    class: if is_connecting || is_hovered { "erd-port erd-port-visible" } else { "erd-port" },
+                                                                                                    onmousedown: move |e| {
+                                                                                                        e.stop_propagation();
+                                                                                                        let coords = e.client_coordinates();
+                                                                                                        let rx = t_x + t_w;
+                                                                                                        erd_connect_drag.set(Some(ErdConnectDrag {
+                                                                                                            from_table: tn_right.clone(),
+                                                                                                            from_column: cn_right.clone(),
+                                                                                                            start_x: rx,
+                                                                                                            start_y: port_y,
+                                                                                                            cur_x: rx,
+                                                                                                            cur_y: port_y,
+                                                                                                            start_client_x: coords.x,
+                                                                                                            start_client_y: coords.y,
+                                                                                                        }));
+                                                                                                    },
+                                                                                                    circle { cx: "{t_x + t_w}", cy: "{port_y}", r: "10", fill: "transparent" }
+                                                                                                    circle { class: "erd-port-dot", cx: "{t_x + t_w}", cy: "{port_y}", r: "4.5" }
                                                                                                 }
                                                                                             }
                                                                                         }
