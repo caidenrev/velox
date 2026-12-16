@@ -309,8 +309,8 @@ pub fn DashboardView(
                     button {
                         r#type: "button",
                         class: "kpi-link-btn",
-                        onclick: move |_| bottom_tab.set(BottomTab::Storage),
-                        span { "Lihat breakdown storage" }
+                        onclick: move |_| on_navigate.call(ActiveTab::Storage),
+                        span { "Lihat detail storage" }
                         IconExternalLink { size: 12 }
                     }
                 }
@@ -592,7 +592,7 @@ pub fn DashboardView(
                             button {
                                 r#type: "button",
                                 class: "btn-outline-pill btn-sm",
-                                onclick: move |_| bottom_tab.set(BottomTab::Folders),
+                                onclick: move |_| on_navigate.call(ActiveTab::Storage),
                                 "Ubah Folder"
                             }
                             button {
@@ -659,10 +659,10 @@ pub fn DashboardView(
                         button {
                             r#type: "button",
                             class: "quick-tile",
-                            onclick: move |_| bottom_tab.set(BottomTab::Folders),
+                            onclick: move |_| on_navigate.call(ActiveTab::Storage),
                             span { class: "quick-tile-left",
                                 IconFolder { size: 14 }
-                                span { "Folders" }
+                                span { "Storage & Folders" }
                             }
                             IconExternalLink { size: 11 }
                         }
