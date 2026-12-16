@@ -459,27 +459,47 @@ html, body {
   flex-wrap: nowrap;
 }
 
-/* Laragon + XAMPP Quick Actions Sidebar */
+/* Laragon + XAMPP Quick Actions Sidebar (Single-Column Scrollable List) */
 .hero-start-btn {
-  width: 100%;
-  padding: 13px 18px;
-  font-size: 14px;
+  padding: 10px 20px;
+  font-size: 13px;
   font-weight: 600;
-  border-radius: 14px;
+  border-radius: 9999px;
 }
 
-.quick-actions-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
+.services-footer-bar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.velox-shell[data-theme="dark"] .services-footer-bar {
+  border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+.quick-actions-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .quick-tile {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 11px 13px;
-  border-radius: 14px;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  flex-shrink: 0;
+  padding: 10px 13px;
+  border-radius: 13px;
   border: 1px solid rgba(0, 0, 0, 0.07);
   background-color: #F7F8F6;
   color: #141517;
@@ -488,6 +508,12 @@ html, body {
   cursor: pointer;
   text-align: left;
   transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.quick-tile-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
 }
 .quick-tile:hover {
   background-color: #ECEEEB;
