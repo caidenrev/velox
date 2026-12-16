@@ -57,6 +57,10 @@ if ((Test-Path (Join-Path $PhpSrc "php-cgi.exe")) -and (Test-Path (Join-Path $Ma
 
     Copy-Item -Force $ReleaseExe (Join-Path $FullStage "velox.exe")
     Set-Content -Path (Join-Path $FullStage "portable.flag") -Value "portable" -NoNewline
+    $BrandIco = Join-Path $RepoRoot "assets\brand\velox.ico"
+    if (Test-Path $BrandIco) {
+        Copy-Item -Force $BrandIco (Join-Path $FullStage "velox.ico")
+    }
     if (Test-Path $UserGuide) {
         Copy-Item -Force $UserGuide (Join-Path $FullStage "USER_GUIDE.md")
     }
