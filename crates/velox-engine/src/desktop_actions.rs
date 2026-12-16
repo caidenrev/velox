@@ -66,7 +66,7 @@ pub fn ensure_config_file_exists(
     target: ConfigTarget,
 ) -> Result<PathBuf, EngineError> {
     match target {
-        ConfigTarget::PhpIni => ConfigTemplates::ensure_or_patch_php_ini(paths),
+        ConfigTarget::PhpIni => ConfigTemplates::ensure_or_patch_php_ini(paths, mariadb_port),
         ConfigTarget::MyIni => ConfigTemplates::ensure_or_patch_my_ini(paths, mariadb_port),
         ConfigTarget::SettingsJson => {
             fs::create_dir_all(&paths.config_dir)?;

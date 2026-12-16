@@ -1,6 +1,7 @@
 pub mod analytics;
 pub mod api_tester;
 pub mod config;
+pub mod db_studio;
 pub mod desktop_actions;
 pub mod env_sync;
 pub mod error;
@@ -315,12 +316,13 @@ impl VeloxEngine {
         let _guard = self.lifecycle_lock.lock().await;
         match kind {
             RuntimeKind::Php if self.is_web_running() => {
-                let php_fcgi_port = self
+                let (php_fcgi_port, mariadb_port) = self
                     .settings
                     .read()
-                    .map(|g| g.php_fcgi_port)
-                    .unwrap_or(9000);
-                start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port).await?;
+                    .map(|g| (g.php_fcgi_port, g.mariadb_port))
+                    .unwrap_or((9000, 3306));
+                start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, mariadb_port)
+                    .await?;
                 if let Ok(mut slot) = self.php_fcgi_addr.write() {
                     *slot = Some(SocketAddr::from(([127, 0, 0, 1], php_fcgi_port)));
                 }
@@ -400,7 +402,7 @@ impl VeloxEngine {
             return Ok(());
         }
 
-        let (http_port, https_port, php_fcgi_port, idle_sleep_minutes) = {
+        let (http_port, https_port, php_fcgi_port, mariadb_port, idle_sleep_minutes) = {
             let s = self
                 .settings
                 .read()
@@ -409,6 +411,7 @@ impl VeloxEngine {
                 s.http_port,
                 s.https_port,
                 s.php_fcgi_port,
+                s.mariadb_port,
                 s.idle_sleep_minutes,
             )
         };
@@ -447,7 +450,8 @@ impl VeloxEngine {
         if self.is_runtime_installed(RuntimeKind::Php) {
             if !self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
                 if let Err(e) =
-                    start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port).await
+                    start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, mariadb_port)
+                        .await
                 {
                     handle.stop().await;
                     return Err(e);
@@ -561,6 +565,23 @@ impl VeloxEngine {
             false,
             format!("Port MySQL digeser otomatis ke :{next_port}"),
         ));
+
+        if self.is_runtime_installed(RuntimeKind::Php) {
+            let _ = runtimes::ConfigTemplates::ensure_or_patch_php_ini(&self.paths, next_port);
+            if self.supervisor.is_service_active(&ServiceId::PhpFastCgi) {
+                let php_fcgi_port = self
+                    .settings
+                    .read()
+                    .map(|g| g.php_fcgi_port)
+                    .unwrap_or(9000);
+                let _ = self
+                    .supervisor
+                    .stop_service(&ServiceId::PhpFastCgi, Duration::from_secs(3))
+                    .await;
+                let _ = start_php_fastcgi(&self.supervisor, &self.paths, php_fcgi_port, next_port)
+                    .await;
+            }
+        }
 
         if was_running {
             self.mariadb
@@ -916,6 +937,15 @@ impl VeloxEngine {
 
     pub fn list_api_history(&self) -> Result<Vec<HistoryEntry>, EngineError> {
         CollectionStore::load_history(&self.paths.collections_dir)
+    }
+
+    pub fn effective_db_port(&self) -> u16 {
+        self.active_mariadb_port().unwrap_or_else(|| {
+            self.settings
+                .read()
+                .map(|g| g.mariadb_port)
+                .unwrap_or(3306)
+        })
     }
 
     pub fn daemon_memory_bytes(&self) -> u64 {

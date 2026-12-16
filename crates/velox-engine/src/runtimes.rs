@@ -322,7 +322,7 @@ impl ConfigTemplates {
         )
     }
 
-    pub fn render_php_ini(paths: &VeloxPaths) -> String {
+    pub fn render_php_ini(paths: &VeloxPaths, mariadb_port: u16) -> String {
         let ext_dir = normalize_ini_path(&paths.bin_php.join("ext"));
         let err_log = normalize_ini_path(&paths.logs_dir.join("php-error.log"));
 
@@ -338,6 +338,7 @@ impl ConfigTemplates {
              log_errors = On\n\
              error_log = \"{err_log}\"\n\
              extension_dir = \"{ext_dir}\"\n\
+             mysqli.default_port = {mariadb_port}\n\
              extension=curl\n\
              extension=fileinfo\n\
              extension=gd\n\
@@ -381,12 +382,16 @@ impl ConfigTemplates {
         Ok(ini_path)
     }
 
-    /// Creates `php.ini` if missing, or updates only portable path directives (`extension_dir`, `error_log`)
+    /// Creates `php.ini` if missing, or updates portable path directives and `mysqli.default_port`
     /// while preserving all custom extensions and tuning saved by the user.
-    pub fn ensure_or_patch_php_ini(paths: &VeloxPaths) -> Result<PathBuf, EngineError> {
+    pub fn ensure_or_patch_php_ini(
+        paths: &VeloxPaths,
+        mariadb_port: u16,
+    ) -> Result<PathBuf, EngineError> {
         fs::create_dir_all(&paths.bin_php)?;
         fs::create_dir_all(&paths.logs_dir)?;
         let ini_path = paths.bin_php.join("php.ini");
+        let port_str = mariadb_port.to_string();
         let body = if ini_path.is_file() {
             let existing = fs::read_to_string(&ini_path)?;
             let ext_dir = format!("\"{}\"", normalize_ini_path(&paths.bin_php.join("ext")));
@@ -394,15 +399,23 @@ impl ConfigTemplates {
                 "\"{}\"",
                 normalize_ini_path(&paths.logs_dir.join("php-error.log"))
             );
-            patch_ini_keys(
+            let mut patched = patch_ini_keys(
                 &existing,
                 &[
                     ("error_log", &err_log, true),
                     ("extension_dir", &ext_dir, true),
+                    ("mysqli.default_port", &port_str, true),
                 ],
-            )
+            );
+            if !patched
+                .lines()
+                .any(|l| l.trim_start().starts_with("mysqli.default_port"))
+            {
+                patched.push_str(&format!("mysqli.default_port = {port_str}\n"));
+            }
+            patched
         } else {
-            Self::render_php_ini(paths)
+            Self::render_php_ini(paths, mariadb_port)
         };
         write_synced(&ini_path, body.as_bytes())?;
         Ok(ini_path)
@@ -655,6 +668,7 @@ pub async fn start_php_fastcgi(
     supervisor: &JobSupervisor,
     paths: &VeloxPaths,
     port: u16,
+    mariadb_port: u16,
 ) -> Result<u32, EngineError> {
     let php_cgi = paths.bin_php.join("php-cgi.exe");
     if !php_cgi.is_file() {
@@ -663,7 +677,7 @@ pub async fn start_php_fastcgi(
         ));
     }
 
-    let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(paths)?;
+    let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(paths, mariadb_port)?;
 
     let mut cmd = Command::new(php_cgi);
     cmd.env("PHP_FCGI_MAX_REQUESTS", "0")
@@ -700,8 +714,9 @@ mod tests {
             "MariaDB my.ini must use forward slashes to avoid escape bugs"
         );
 
-        let php_ini = ConfigTemplates::render_php_ini(&paths);
+        let php_ini = ConfigTemplates::render_php_ini(&paths, 3307);
         assert!(php_ini.contains("extension_dir = \""));
+        assert!(php_ini.contains("mysqli.default_port = 3307"));
         assert!(!php_ini.contains('\\'));
     }
 
@@ -711,16 +726,17 @@ mod tests {
         let paths = VeloxPaths::resolve(tmp.path(), tmp.path());
         paths.ensure_dirs().unwrap();
 
-        let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(&paths).unwrap();
+        let php_ini_path = ConfigTemplates::ensure_or_patch_php_ini(&paths, 3306).unwrap();
         let mut custom_php = std::fs::read_to_string(&php_ini_path).unwrap();
         custom_php = custom_php.replace("upload_max_filesize = 64M", "upload_max_filesize = 256M");
         custom_php.push_str("extension=intl\n");
         std::fs::write(&php_ini_path, custom_php).unwrap();
 
-        ConfigTemplates::ensure_or_patch_php_ini(&paths).unwrap();
+        ConfigTemplates::ensure_or_patch_php_ini(&paths, 3308).unwrap();
         let patched_php = std::fs::read_to_string(&php_ini_path).unwrap();
         assert!(patched_php.contains("upload_max_filesize = 256M"));
         assert!(patched_php.contains("extension=intl"));
+        assert!(patched_php.contains("mysqli.default_port = 3308"));
 
         let my_ini_path = ConfigTemplates::ensure_or_patch_my_ini(&paths, 3306).unwrap();
         let mut custom_my = std::fs::read_to_string(&my_ini_path).unwrap();

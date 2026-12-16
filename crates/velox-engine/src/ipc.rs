@@ -11,6 +11,10 @@ use tokio::task::JoinHandle;
 use crate::analytics::{HttpTrafficStats, WorkspaceAnalytics};
 use crate::api_tester::{ApiRequestSpec, ApiResponseSnapshot, HistoryEntry, SavedCollection};
 use crate::config::{AppSettings, ThemeMode};
+use crate::db_studio::{
+    render_erd_to_standalone_svg, CreateColumnDraft, DatabaseEntry, DbStudio, ErdSchema,
+    RawSqlOutcome, TablePage, TableSummary,
+};
 use crate::desktop_actions::{
     open_config_in_editor, open_directory, open_local_url, open_mysql_terminal,
     open_velox_terminal, open_web_browser, resolve_directory_target, ConfigTarget, DirectoryTarget,
@@ -106,6 +110,59 @@ pub enum IpcRequest {
         request_id: String,
     },
     ListApiHistory,
+    DbListDatabases,
+    DbCreateDatabase(String),
+    DbDropDatabase(String),
+    DbListTables(String),
+    DbCreateTable {
+        database: String,
+        table: String,
+        columns: Vec<CreateColumnDraft>,
+    },
+    DbDropTable {
+        database: String,
+        table: String,
+    },
+    DbFetchTablePage {
+        database: String,
+        table: String,
+        page: u32,
+        page_size: u32,
+        sort_col: Option<(String, bool)>,
+    },
+    DbInsertRow {
+        database: String,
+        table: String,
+        values: Vec<(String, Option<String>)>,
+    },
+    DbUpdateRow {
+        database: String,
+        table: String,
+        edits: Vec<(String, Option<String>)>,
+        pk_matches: Vec<(String, String)>,
+    },
+    DbDeleteRow {
+        database: String,
+        table: String,
+        pk_matches: Vec<(String, String)>,
+    },
+    DbExecuteRawSql {
+        database: Option<String>,
+        sql: String,
+    },
+    DbGetErdSchema(String),
+    DbExportErdSvg {
+        database: String,
+        dest_path: PathBuf,
+    },
+    DbImportSqlDump {
+        database: String,
+        sql_path: PathBuf,
+    },
+    DbExportSqlDump {
+        database: String,
+        dest_path: PathBuf,
+    },
     RecentLogs(Option<ServiceId>),
 }
 
@@ -118,6 +175,12 @@ pub enum IpcResponse {
     ApiResponse(ApiResponseSnapshot),
     ApiCollections(Vec<SavedCollection>),
     ApiHistory(Vec<HistoryEntry>),
+    Databases(Vec<DatabaseEntry>),
+    Tables(Vec<TableSummary>),
+    TablePage(TablePage),
+    SqlOutcome(RawSqlOutcome),
+    ErdSchema(ErdSchema),
+    ExportedPath(PathBuf),
     Ack,
     Error(String),
 }
@@ -514,6 +577,162 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             Ok(hist) => IpcResponse::ApiHistory(hist),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
+        IpcRequest::DbListDatabases => {
+            let port = engine.effective_db_port();
+            match DbStudio::list_databases(&engine.paths, port).await {
+                Ok(list) => IpcResponse::Databases(list),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbCreateDatabase(name) => {
+            let port = engine.effective_db_port();
+            match DbStudio::create_database(&engine.paths, port, &name).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbDropDatabase(name) => {
+            let port = engine.effective_db_port();
+            match DbStudio::drop_database(&engine.paths, port, &name).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbListTables(db) => {
+            let port = engine.effective_db_port();
+            match DbStudio::list_tables(&engine.paths, port, &db).await {
+                Ok(tables) => IpcResponse::Tables(tables),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbCreateTable {
+            database,
+            table,
+            columns,
+        } => {
+            let port = engine.effective_db_port();
+            match DbStudio::create_table(&engine.paths, port, &database, &table, &columns).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbDropTable { database, table } => {
+            let port = engine.effective_db_port();
+            match DbStudio::drop_table(&engine.paths, port, &database, &table).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbFetchTablePage {
+            database,
+            table,
+            page,
+            page_size,
+            sort_col,
+        } => {
+            let port = engine.effective_db_port();
+            let sort_ref = sort_col.as_ref().map(|(c, a)| (c.as_str(), *a));
+            match DbStudio::fetch_rows_paginated(
+                &engine.paths,
+                port,
+                &database,
+                &table,
+                page,
+                page_size,
+                sort_ref,
+            )
+            .await
+            {
+                Ok(tp) => IpcResponse::TablePage(tp),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbInsertRow {
+            database,
+            table,
+            values,
+        } => {
+            let port = engine.effective_db_port();
+            match DbStudio::insert_row(&engine.paths, port, &database, &table, &values).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbUpdateRow {
+            database,
+            table,
+            edits,
+            pk_matches,
+        } => {
+            let port = engine.effective_db_port();
+            match DbStudio::update_row(&engine.paths, port, &database, &table, &edits, &pk_matches)
+                .await
+            {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbDeleteRow {
+            database,
+            table,
+            pk_matches,
+        } => {
+            let port = engine.effective_db_port();
+            match DbStudio::delete_row(&engine.paths, port, &database, &table, &pk_matches).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbExecuteRawSql { database, sql } => {
+            let port = engine.effective_db_port();
+            match DbStudio::execute_raw_sql(&engine.paths, port, database.as_deref(), &sql).await {
+                Ok(out) => IpcResponse::SqlOutcome(out),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbGetErdSchema(db) => {
+            let port = engine.effective_db_port();
+            match DbStudio::build_erd_schema(&engine.paths, port, &db).await {
+                Ok(schema) => IpcResponse::ErdSchema(schema),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbExportErdSvg {
+            database,
+            dest_path,
+        } => {
+            let port = engine.effective_db_port();
+            match DbStudio::build_erd_schema(&engine.paths, port, &database).await {
+                Ok(schema) => {
+                    let svg = render_erd_to_standalone_svg(&schema);
+                    if let Some(parent) = dest_path.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    match fs::write(&dest_path, svg.as_bytes()) {
+                        Ok(()) => IpcResponse::ExportedPath(dest_path),
+                        Err(e) => IpcResponse::Error(e.to_string()),
+                    }
+                }
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbImportSqlDump { database, sql_path } => {
+            let port = engine.effective_db_port();
+            match DbStudio::import_sql_file(&engine.paths, port, &database, &sql_path).await {
+                Ok(()) => IpcResponse::Ack,
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::DbExportSqlDump {
+            database,
+            dest_path,
+        } => {
+            let port = engine.effective_db_port();
+            match DbStudio::export_sql_file(&engine.paths, port, &database, &dest_path).await {
+                Ok(p) => IpcResponse::ExportedPath(p),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
         IpcRequest::RecentLogs(filter) => {
             IpcResponse::Logs(engine.log_hub.recent(filter.as_ref()))
         }

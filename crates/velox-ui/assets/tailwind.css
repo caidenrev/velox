@@ -1402,3 +1402,113 @@ html, body {
 .jt-bool { color: #F9A8D4; }
 .jt-null { color: #9CA3AF; }
 .jt-punct { color: #9CA3AF; }
+
+/* Sprint 4: Supabase / phpMyAdmin Local Database Studio & Auto-ERD */
+.db-grid-12 {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.db-sidebar-col {
+  grid-column: span 3 / span 3;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.db-main-col {
+  grid-column: span 9 / span 9;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 1020px) {
+  .db-sidebar-col, .db-main-col {
+    grid-column: span 12 / span 12;
+  }
+}
+
+.db-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.db-list-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+
+.db-list-btn:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.velox-shell[data-theme="dark"] .db-list-btn:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.db-list-btn-active {
+  background-color: #141517 !important;
+  color: #FFFFFF !important;
+}
+
+.velox-shell[data-theme="dark"] .db-list-btn-active {
+  background-color: #FFFFFF !important;
+  color: #111214 !important;
+}
+
+.db-cell-null {
+  font-style: italic;
+  color: #9CA3AF;
+  font-size: 11.5px;
+}
+
+.erd-canvas-wrap {
+  margin-top: 14px;
+  width: 100%;
+  max-height: 540px;
+  overflow: auto;
+  border-radius: 16px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background-color: #F7F8F6;
+  padding: 12px;
+}
+
+.velox-shell[data-theme="dark"] .erd-canvas-wrap {
+  background-color: #111214;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.erd-svg-box {
+  transform-origin: top left;
+  display: inline-block;
+}
+
+.snippet-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}

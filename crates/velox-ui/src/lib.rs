@@ -17,6 +17,7 @@ use icons::IconClose;
 use views::{
     api_tester::ApiTesterView,
     dashboard::DashboardView,
+    database::DatabaseView,
     drawers::RuntimeSetupModal,
     port_doctor::PortDoctorView,
     projects::{AddProjectPayload, ProjectsView},
@@ -519,6 +520,10 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
         });
     };
 
+    let toggle_maria_dash = on_toggle_mariadb.clone();
+    let toggle_maria_db = on_toggle_mariadb.clone();
+    let open_mysql_cli_dash = trigger_open_mysql_cli.clone();
+    let open_mysql_cli_db = trigger_open_mysql_cli.clone();
     let open_url_dash = trigger_open_local_url.clone();
     let open_url_proj = trigger_open_local_url.clone();
     let open_url_storage = trigger_open_local_url.clone();
@@ -588,13 +593,13 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             maria_busy: *maria_busy.read(),
                             on_toggle_all: move |_| toggle_all_panel(),
                             on_toggle_web,
-                            on_toggle_mariadb,
+                            on_toggle_mariadb: toggle_maria_dash,
                             on_open_web: trigger_open_web,
                             on_open_local_url: open_url_dash,
                             on_open_www: move |_| open_www_panel(),
                             on_open_dir: open_dir_dash,
                             on_open_terminal: trigger_open_term,
-                            on_open_mysql_cli: trigger_open_mysql_cli,
+                            on_open_mysql_cli: open_mysql_cli_dash,
                             on_open_config: open_cfg_dash,
                             on_set_www_dir: set_www_dash,
                             on_refresh_analytics: refresh_dash,
@@ -642,9 +647,13 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                         }
                     },
                     ActiveTab::Database => rsx! {
-                        MilestonePreviewCard {
-                            title: "Database Manager (Pengganti phpMyAdmin)",
-                            subtitle: "Hadir di Sprint 4 — buat database 1 klik, lihat & edit isi tabel MySQL, jalankan SQL query, dan import/export file .sql langsung di dalam aplikasi. Untuk sementara kamu sudah bisa pakai tombol MySQL CLI langsung dari Control Panel.",
+                        DatabaseView {
+                            client: client.clone(),
+                            mariadb_running: maria_running,
+                            mariadb_port: snap.settings.mariadb_port,
+                            www_dir_display: snap.www_dir.display().to_string(),
+                            on_start_mariadb: toggle_maria_db,
+                            on_open_mysql_cli: open_mysql_cli_db,
                         }
                     },
                     ActiveTab::Storage => rsx! {
@@ -669,18 +678,6 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     on_install_all: Some(EventHandler::new(trigger_install_all)),
                     on_close: move |_| runtimes_open.set(false),
                 }
-            }
-        }
-    }
-}
-
-#[component]
-fn MilestonePreviewCard(title: &'static str, subtitle: &'static str) -> Element {
-    rsx! {
-        main { class: "velox-main",
-            section { class: "bento-card",
-                h1 { class: "card-title", "{title}" }
-                p { class: "muted-text text-sm mt-3", "{subtitle}" }
             }
         }
     }
@@ -1019,6 +1016,40 @@ mod tests {
             assert!(
                 !html.contains(forbidden),
                 "StorageView must not contain emoji/symbol `{forbidden}`"
+            );
+        }
+    }
+
+    #[test]
+    fn renders_database_studio_with_erd_sql_editor_and_zero_emojis() {
+        #[component]
+        fn DatabaseHarness() -> Element {
+            rsx! {
+                DatabaseView {
+                    client: IpcClient::new(54321, "test-token".into()),
+                    mariadb_running: true,
+                    mariadb_port: 3308,
+                    www_dir_display: "C:\\velox\\www".to_string(),
+                    on_start_mariadb: move |_| {},
+                    on_open_mysql_cli: move |_| {},
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(DatabaseHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Database Studio"));
+        assert!(html.contains("Table Editor"));
+        assert!(html.contains("SQL Editor"));
+        assert!(html.contains("ERD Diagram (Auto)"));
+        assert!(html.contains("Structure"));
+        assert!(html.contains("Import / Export .sql"));
+        assert!(html.contains("+ New DB"));
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "DatabaseView must not contain emoji/symbol `{forbidden}`"
             );
         }
     }
