@@ -132,9 +132,8 @@
 
           <!-- Left Column -->
           <div class="lg:col-span-6">
-            <div data-reveal class="inline-flex items-center gap-2 border border-[#D4D4D4] bg-white px-3 py-1.5 font-['Geist_Mono',monospace] text-[10px] tracking-[0.09em] uppercase text-[#525252]">
-              <span class="w-1.5 h-1.5 bg-[#0B0B0B] shrink-0" aria-hidden="true"></span>
-              <span>DIBANGUN 100% DENGAN RUST &middot; WINDOWS 10/11</span>
+            <div data-reveal class="inline-flex items-center border border-[#D4D4D4] bg-white px-3 py-1.5 font-['Geist_Mono',monospace] text-[10px] tracking-[0.09em] uppercase text-[#525252]">
+              <span>DIBANGUN 100% DENGAN RUST</span>
             </div>
 
             <h1 data-reveal data-delay="1" class="mt-6 text-[40px] sm:text-[52px] lg:text-[58px] font-medium leading-[1.04] tracking-[-0.038em] text-[#0B0B0B]">
@@ -212,7 +211,6 @@
                       <span>Perbesar</span>
                     </a>
                     <button id="hero-toggle-btn" type="button" class="inline-flex items-center gap-1.5 bg-[#0B0B0B] text-white px-3 py-1.5 text-[11px] font-medium hover:bg-[#262626] transition-colors cursor-pointer">
-                      <span id="hero-toggle-dot" class="w-1.5 h-1.5 bg-white"></span>
                       <span id="hero-toggle-text">Start All</span>
                     </button>
                   </div>
@@ -261,30 +259,12 @@
           SIAP UNTUK STACK DEVELOPMENT HARIAN &amp; PERKULIAHAN
         </p>
         <div class="mt-7 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-y-6 gap-x-8 items-center justify-items-center text-[#525252]">
-          <div class="inline-flex items-center gap-2 text-[12px] font-semibold tracking-[0.12em] uppercase">
-            <span class="w-2 h-2 bg-[#0B0B0B]"></span>
-            <span>PHP 8.1&ndash;8.4</span>
-          </div>
-          <div class="inline-flex items-center gap-2 text-[13px] font-semibold tracking-[-0.01em]">
-            <span class="w-2.5 h-2.5 border border-[#525252]"></span>
-            <span>Laravel</span>
-          </div>
-          <div class="inline-flex items-center gap-2 text-[13px] font-semibold tracking-[-0.02em]">
-            <span class="w-2.5 h-2.5 bg-[#525252]"></span>
-            <span>Next.js</span>
-          </div>
-          <div class="inline-flex items-center gap-2 text-[13px] font-medium tracking-[-0.01em]">
-            <span class="inline-flex gap-0.5"><span class="w-[2px] h-3 bg-[#525252]"></span><span class="w-[2px] h-3 bg-[#525252]"></span></span>
-            <span>React + Vite</span>
-          </div>
-          <div class="inline-flex items-center gap-2 text-[13px] font-medium tracking-[-0.01em]">
-            <span class="w-2.5 h-2.5 border border-[#525252] bg-[#E5E5E5]"></span>
-            <span>MariaDB / MySQL</span>
-          </div>
-          <div class="inline-flex items-center gap-2 font-['Geist_Mono',monospace] text-[12px] font-medium">
-            <span class="w-1.5 h-1.5 bg-[#0B0B0B]"></span>
-            <span>https://*.test</span>
-          </div>
+          <div class="text-[12px] font-semibold tracking-[0.12em] uppercase">PHP 8.1&ndash;8.4</div>
+          <div class="text-[13px] font-semibold tracking-[-0.01em]">Laravel</div>
+          <div class="text-[13px] font-semibold tracking-[-0.02em]">Next.js</div>
+          <div class="text-[13px] font-medium tracking-[-0.01em]">React + Vite</div>
+          <div class="text-[13px] font-medium tracking-[-0.01em]">MariaDB / MySQL</div>
+          <div class="font-['Geist_Mono',monospace] text-[12px] font-medium">https://*.test</div>
         </div>
       </div>
     </section>
@@ -580,8 +560,7 @@
                   Bagikan project lokal ke HP atau demo ke dosen/klien lewat Cloudflare Quick Tunnel gratis tanpa login. Sekali klik langsung dapat URL publik HTTPS.
                 </p>
               </div>
-              <div class="mt-7 pt-4 border-t border-[#EAEAEA] flex items-center gap-2 font-['Geist_Mono',monospace] text-[9px] tracking-[0.08em] uppercase text-[#737373]">
-                <span class="w-1.5 h-1.5 bg-[#0B0B0B]"></span>
+              <div class="mt-7 pt-4 border-t border-[#EAEAEA] flex items-center font-['Geist_Mono',monospace] text-[9.5px] tracking-[0.08em] uppercase text-[#737373]">
                 <span>HTTPS://*.TRYCLOUDFLARE.COM</span>
               </div>
             </div>
@@ -1118,14 +1097,12 @@
     // Hero Interactive Start/Stop Demo Pill
     const heroToggleBtn = document.getElementById('hero-toggle-btn');
     const heroToggleText = document.getElementById('hero-toggle-text');
-    const heroToggleDot = document.getElementById('hero-toggle-dot');
     const heroToastTitle = document.getElementById('hero-toast-title');
     let heroRunning = false;
     if (heroToggleBtn) {
       heroToggleBtn.addEventListener('click', () => {
         heroRunning = !heroRunning;
         heroToggleText.textContent = heroRunning ? 'Stop All' : 'Start All';
-        heroToggleDot.style.backgroundColor = heroRunning ? '#4ADE80' : '#FFFFFF';
         heroToastTitle.textContent = heroRunning
           ? '2 Running · Web :80 & MySQL :3306'
           : 'Web :80 & MySQL :3306 siap dinyalakan';
