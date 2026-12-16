@@ -10,8 +10,66 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style>
+    /* Smooth scroll progress hairline */
+    #scroll-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 2px;
+      width: 0%;
+      background-color: #0B0B0B;
+      z-index: 60;
+      transition: width 80ms linear;
+      pointer-events: none;
+    }
+
+    /* Modern editorial fade-in & rise reveal */
+    [data-reveal] {
+      opacity: 0;
+      transform: translateY(20px);
+      filter: blur(3px);
+      transition:
+        opacity 680ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 680ms cubic-bezier(0.16, 1, 0.3, 1),
+        filter 680ms cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: opacity, transform, filter;
+    }
+
+    [data-reveal="visible"] {
+      opacity: 1;
+      transform: translateY(0);
+      filter: blur(0);
+    }
+
+    [data-delay="1"] { transition-delay: 80ms; }
+    [data-delay="2"] { transition-delay: 160ms; }
+    [data-delay="3"] { transition-delay: 240ms; }
+    [data-delay="4"] { transition-delay: 320ms; }
+
+    /* Subtle hover elevation on cards & frames */
+    [data-ui="hero-preview-window"],
+    [data-ui="download"] article {
+      transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 280ms ease;
+    }
+    [data-ui="download"] article:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.22);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      [data-reveal] {
+        opacity: 1 !important;
+        transform: none !important;
+        filter: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
 </head>
 <body class="bg-white text-[#0B0B0B] font-['Geist',ui-sans-serif,system-ui,sans-serif] antialiased selection:bg-[#0B0B0B] selection:text-white">
+
+  <div id="scroll-progress" aria-hidden="true"></div>
 
   <!-- HEADER -->
   <header data-ui="header" class="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-sm border-b border-[#EAEAEA]">
@@ -74,20 +132,20 @@
 
           <!-- Left Column -->
           <div class="lg:col-span-6">
-            <div class="inline-flex items-center gap-2 border border-[#D4D4D4] bg-white px-3 py-1.5 font-['Geist_Mono',monospace] text-[10px] tracking-[0.09em] uppercase text-[#525252]">
+            <div data-reveal class="inline-flex items-center gap-2 border border-[#D4D4D4] bg-white px-3 py-1.5 font-['Geist_Mono',monospace] text-[10px] tracking-[0.09em] uppercase text-[#525252]">
               <span class="w-1.5 h-1.5 bg-[#0B0B0B] shrink-0" aria-hidden="true"></span>
               <span>DIBANGUN 100% DENGAN RUST &middot; WINDOWS 10/11</span>
             </div>
 
-            <h1 class="mt-6 text-[40px] sm:text-[52px] lg:text-[58px] font-medium leading-[1.04] tracking-[-0.038em] text-[#0B0B0B]">
+            <h1 data-reveal data-delay="1" class="mt-6 text-[40px] sm:text-[52px] lg:text-[58px] font-medium leading-[1.04] tracking-[-0.038em] text-[#0B0B0B]">
               Local web server modern,<br class="hidden sm:inline" /> 100% Pure Rust.
             </h1>
 
-            <p class="mt-5 max-w-[490px] text-[16px] lg:text-[17px] leading-[1.58] text-[#666666]">
+            <p data-reveal data-delay="2" class="mt-5 max-w-[490px] text-[16px] lg:text-[17px] leading-[1.58] text-[#666666]">
               Pengganti XAMPP dan Laragon yang bebas drama port bentrok, tanpa lisensi berbayar, dan hemat RAM. Satu aplikasi desktop untuk PHP, Laravel, Next.js, MySQL, Auto-ERD, hingga Mini-Postman.
             </p>
 
-            <div class="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div data-reveal data-delay="3" class="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <a href="#download" class="inline-flex items-center justify-center gap-2.5 bg-[#0B0B0B] text-white px-6 py-3.5 text-[14px] font-medium hover:bg-[#262626] transition-colors">
                 <span>Download Velox v1.1</span>
                 <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -105,7 +163,7 @@
           </div>
 
           <!-- Right Column: Real Velox Dashboard Showcase Card -->
-          <div class="lg:col-span-6 lg:pl-2">
+          <div data-reveal data-delay="2" class="lg:col-span-6 lg:pl-2">
             <div class="relative sm:pt-8 sm:pl-6">
 
               <!-- Floating Toast Overlay -->
@@ -883,6 +941,67 @@
   </footer>
 
   <script>
+    // Auto-apply smooth scroll-reveal to headings, paragraphs, cards, sections & table blocks
+    (function initSmoothReveal() {
+      const autoSelectors = [
+        'section[data-ui="problem"] h2, section[data-ui="problem"] > div > div > p, section[data-ui="problem"] article',
+        'section[data-ui="comparison"] h2, section[data-ui="comparison"] > div > div > p, section[data-ui="comparison"] table',
+        'section[data-ui="features"] h2, section[data-ui="features"] > div > p, section[data-ui="features"] .grid > div',
+        'section[data-ui="results"] h2, section[data-ui="results"] > div > div > p, section[data-ui="results"] .border-l',
+        'section[data-ui="walkthrough"] h2, section[data-ui="walkthrough"] img, section[data-ui="walkthrough"] .border-t',
+        'section[data-ui="download"] h2, section[data-ui="download"] article',
+        'section[data-ui="faq"] h2, section[data-ui="faq"] .faq-item',
+        'section[data-ui="final-cta"] > div > div',
+        'footer [data-ui="footer-wordmark"]'
+      ];
+
+      autoSelectors.forEach((sel) => {
+        document.querySelectorAll(sel).forEach((el, idx) => {
+          if (!el.hasAttribute('data-reveal')) {
+            el.setAttribute('data-reveal', '');
+            if (idx > 0 && idx <= 4) {
+              el.setAttribute('data-delay', String(idx));
+            }
+          }
+        });
+      });
+
+      const targets = document.querySelectorAll('[data-reveal]');
+      if (!('IntersectionObserver' in window)) {
+        targets.forEach((el) => el.setAttribute('data-reveal', 'visible'));
+        return;
+      }
+
+      const io = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.setAttribute('data-reveal', 'visible');
+              io.unobserve(entry.target);
+            }
+          });
+        },
+        { threshold: 0.1, rootMargin: '0px 0px -36px 0px' }
+      );
+
+      targets.forEach((el) => io.observe(el));
+    })();
+
+    // Top Scroll Progress Bar
+    const progressEl = document.getElementById('scroll-progress');
+    if (progressEl) {
+      window.addEventListener(
+        'scroll',
+        () => {
+          const doc = document.documentElement;
+          const max = doc.scrollHeight - doc.clientHeight;
+          const pct = max > 0 ? (doc.scrollTop / max) * 100 : 0;
+          progressEl.style.width = pct.toFixed(1) + '%';
+        },
+        { passive: true }
+      );
+    }
+
     // Mobile Menu Toggle
     const menuBtn = document.getElementById('mobile-menu-btn');
     const mobileMenu = document.getElementById('mobile-menu');
