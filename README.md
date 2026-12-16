@@ -50,7 +50,7 @@
 | :--- | :--- | :--- | :--- |
 | **Engine Web Server** | **100% Rust (Tokio + Hyper + FastCGI)** | Apache + C++ | Apache / Nginx + Delphi |
 | **Lisensi** | **Gratis & Open Source** | Gratis | Berbayar / Lisensi Pro |
-| **Ukuran Paket** | **4.69 MB (Lite) / 92.6 MB (Full)** | ~150 MB (>700 MB ekstrak) | ~170 MB (Full) |
+| **Ukuran Paket** | **40.3 MB (`.exe` Full) / 4.69 MB (Lite)** | ~150 MB (>700 MB ekstrak) | ~170 MB (Full) |
 | **Auto-HTTPS `*.test`** | **Otomatis + 1-Klik Trust SSL** | Manual edit vhosts & SSL | Otomatis |
 | **Multi-PHP (8.1–8.4)** | **1-Klik Install & Switch di UI** | Tidak ada | Download & ekstrak manual |
 | **Database & Auto-ERD** | **Bawaan (CRUD, SQL, Auto-ERD, `.sql`)** | phpMyAdmin di browser | HeidiSQL terpisah |
@@ -63,11 +63,13 @@
 
 ## 2. Instalasi & Quick Start
 
-### 2.1 Velox Full Portable (Rekomendasi — Zero Download)
-Cocok untuk pemula, mahasiswa, dan penggunaan offline di lab kampus:
-1. Download **`Velox-v1.1.0-Full-Portable-win64.zip`** (~92.6 MB) di halaman [Releases](https://github.com/caidenrev/velox/releases/tag/v1.1.0).
-2. Ekstrak ke folder mana saja (misal `C:\Velox`).
-3. Jalankan `velox.exe` → **PHP 8.3** dan **MariaDB 11.4** sudah otomatis terdeteksi → langsung klik **Start All**.
+### 2.1 Velox Setup Installer (Rekomendasi — `.exe` 40.3 MB)
+Cocok untuk pemula, mahasiswa, dan penggunaan offline tanpa perlu ekstrak manual:
+1. Download **`Velox-Setup-v1.1.0.exe`** (40.36 MB) di halaman [Releases](https://github.com/caidenrev/velox/releases/tag/v1.1.0).
+2. Klik 2x → **Next → Install** (otomatis terpasang di `C:\velox` lengkap dengan **PHP 8.3**, **MariaDB 11.4**, shortcut Desktop & Start Menu).
+3. Buka **Velox** → langsung klik **Start All**.
+
+*(Tersedia juga `Velox-v1.1.0-Full-Portable-win64.zip` 92.68 MB bila ingin versi portable tanpa install.)*
 
 ### 2.2 Velox Lite (4.69 MB)
 Cocok untuk kamu yang ingin file super kecil atau hanya butuh runtime tertentu:
