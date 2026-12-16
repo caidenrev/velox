@@ -34,6 +34,16 @@ pub enum WwwTarget {
 }
 
 pub fn resolve_www_target(www_root: &Path, uri_path: &str) -> WwwTarget {
+    resolve_docroot_target(www_root, uri_path, false)
+}
+
+/// Traversal-safe docroot resolver supporting both static/PHP directory sites and
+/// Laravel-style front-controller fallback (`public/index.php`) for clean URLs.
+pub fn resolve_docroot_target(
+    www_root: &Path,
+    uri_path: &str,
+    front_controller_fallback: bool,
+) -> WwwTarget {
     let Some(decoded) = percent_decode_path(uri_path) else {
         return WwwTarget::Forbidden;
     };
@@ -63,7 +73,20 @@ pub fn resolve_www_target(www_root: &Path, uri_path: &str) -> WwwTarget {
 
     let canon_path = match std::fs::canonicalize(&candidate_path) {
         Ok(p) => p,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return WwwTarget::NotFound,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if front_controller_fallback {
+                let idx_php = canon_root.join("index.php");
+                if let Ok(canon_idx) = std::fs::canonicalize(&idx_php) {
+                    if canon_idx.starts_with(&canon_root) && canon_idx.is_file() {
+                        return WwwTarget::PhpScript {
+                            script_filename: strip_verbatim_prefix(&canon_idx),
+                            script_name: "/index.php".to_string(),
+                        };
+                    }
+                }
+            }
+            return WwwTarget::NotFound;
+        }
         Err(_) => return WwwTarget::Forbidden,
     };
 
@@ -502,6 +525,18 @@ mod tests {
                 if script_name == "/tugas1/index.php"
                 && !script_filename.to_string_lossy().starts_with(r"\\?\")
         ));
+
+        // Laravel front-controller fallback routes missing clean paths to /index.php
+        std::fs::write(dir.path().join("index.php"), "<?php echo 'laravel';").unwrap();
+        assert!(matches!(
+            resolve_docroot_target(dir.path(), "/api/mahasiswa/12", true),
+            WwwTarget::PhpScript { ref script_name, .. } if script_name == "/index.php"
+        ));
+        // Traversal MUST still be blocked even with front_controller_fallback=true
+        assert_eq!(
+            resolve_docroot_target(dir.path(), "/../../Windows/win.ini", true),
+            WwwTarget::Forbidden
+        );
     }
 
     #[tokio::test]

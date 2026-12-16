@@ -1,10 +1,12 @@
 pub mod analytics;
 pub mod config;
 pub mod desktop_actions;
+pub mod env_sync;
 pub mod error;
 pub mod fastcgi;
 pub mod ipc;
 pub mod log_hub;
+pub mod net_trust;
 pub mod port_doctor;
 pub mod projects;
 pub mod runtimes;

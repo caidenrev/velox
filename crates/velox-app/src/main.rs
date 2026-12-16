@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod elevated;
 mod single_instance;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ static STUDIO_BOOT_PROPS: OnceLock<StudioAppProps> = OnceLock::new();
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let is_studio_window = args.iter().any(|a| a == "--studio");
+    let is_elevated_setup = args.iter().any(|a| a == "--elevated-net-setup");
     let start_minimized = args.iter().any(|a| a == "--minimized");
 
     let paths = match resolve_host_paths() {
@@ -43,6 +45,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    if is_elevated_setup {
+        if let Err(e) = elevated::run_elevated_net_setup(&paths) {
+            eprintln!("Velox elevated net setup failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
 
     if is_studio_window {
         if let Err(e) = run_studio_window_process(&paths) {
