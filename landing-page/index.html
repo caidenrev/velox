@@ -100,11 +100,21 @@
       box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.22);
     }
 
+    /* Concentric Radial Cycle Chart Animation */
+    .cycle-ring {
+      transition: stroke-dashoffset 1100ms cubic-bezier(0.16, 1, 0.3, 1);
+      transform: rotate(-90deg);
+      transform-origin: 90px 90px;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       [data-reveal] {
         opacity: 1 !important;
         transform: none !important;
         filter: none !important;
+        transition: none !important;
+      }
+      .cycle-ring {
         transition: none !important;
       }
     }
@@ -391,8 +401,132 @@
           </p>
         </div>
 
+        <!-- Performance Cycle Charts (Velox vs Laragon vs XAMPP) -->
+        <div class="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
+          <!-- Cycle Chart 1: Ukuran Installer -->
+          <article data-reveal data-cycle-card class="bg-white border border-[#D4D4D4] p-6 sm:p-7 flex flex-col justify-between">
+            <div>
+              <p class="font-['Geist_Mono',monospace] text-[9.5px] tracking-[0.09em] uppercase text-[#888888]">01 &mdash; UKURAN INSTALLER</p>
+              <h3 class="mt-1.5 text-[16px] font-semibold tracking-[-0.015em] text-[#0B0B0B]">Lebih Kecil, Lebih Cepat</h3>
+              <p class="mt-1 text-[12.5px] text-[#666666]">Paket All-in-One siap pakai (lebih kecil lebih hemat).</p>
+            </div>
+
+            <div class="my-6 flex items-center justify-center relative">
+              <svg class="w-[172px] h-[172px]" viewBox="0 0 180 180" fill="none" aria-label="Chart cycle perbandingan ukuran installer">
+                <!-- Tracks -->
+                <circle cx="90" cy="90" r="74" stroke="#F0F0F0" stroke-width="11" />
+                <circle cx="90" cy="90" r="58" stroke="#F0F0F0" stroke-width="11" />
+                <circle cx="90" cy="90" r="42" stroke="#F0F0F0" stroke-width="11" />
+                <!-- Animated Rings: Velox 24%, Laragon 100%, XAMPP 88% -->
+                <circle class="cycle-ring" cx="90" cy="90" r="74" stroke="#0B0B0B" stroke-width="11" stroke-linecap="round" stroke-dasharray="464.96" stroke-dashoffset="464.96" data-target-offset="353.37" />
+                <circle class="cycle-ring" cx="90" cy="90" r="58" stroke="#737373" stroke-width="11" stroke-linecap="round" stroke-dasharray="364.42" stroke-dashoffset="364.42" data-target-offset="0" />
+                <circle class="cycle-ring" cx="90" cy="90" r="42" stroke="#C4C4C4" stroke-width="11" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="263.89" data-target-offset="31.67" />
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                <span class="text-[20px] font-semibold tracking-[-0.03em] text-[#0B0B0B] tabular-nums leading-none">40.3</span>
+                <span class="mt-1 font-['Geist_Mono',monospace] text-[9px] tracking-[0.08em] uppercase text-[#737373]">MB VELOX</span>
+              </div>
+            </div>
+
+            <div class="pt-4 border-t border-[#EAEAEA] space-y-2 text-[12.5px]">
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-2 font-semibold text-[#0B0B0B]"><span class="w-2.5 h-2.5 rounded-full bg-[#0B0B0B]"></span>Velox (.exe)</span>
+                <span class="font-['Geist_Mono',monospace] font-semibold text-[#0B0B0B] tabular-nums">40.3 MB</span>
+              </div>
+              <div class="flex items-center justify-between text-[#525252]">
+                <span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-[#737373]"></span>Laragon Full</span>
+                <span class="font-['Geist_Mono',monospace] tabular-nums">~170 MB</span>
+              </div>
+              <div class="flex items-center justify-between text-[#737373]">
+                <span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-[#C4C4C4]"></span>XAMPP</span>
+                <span class="font-['Geist_Mono',monospace] tabular-nums">~150 MB</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Cycle Chart 2: Konsumsi RAM Idle -->
+          <article data-reveal data-delay="1" data-cycle-card class="bg-white border border-[#D4D4D4] p-6 sm:p-7 flex flex-col justify-between">
+            <div>
+              <p class="font-['Geist_Mono',monospace] text-[9.5px] tracking-[0.09em] uppercase text-[#888888]">02 &mdash; KONSUMSI RAM IDLE</p>
+              <h3 class="mt-1.5 text-[16px] font-semibold tracking-[-0.015em] text-[#0B0B0B]">Hemat Memori di Tray</h3>
+              <p class="mt-1 text-[12.5px] text-[#666666]">Tanpa Apache &amp; Electron (lebih rendah lebih ringan).</p>
+            </div>
+
+            <div class="my-6 flex items-center justify-center relative">
+              <svg class="w-[172px] h-[172px]" viewBox="0 0 180 180" fill="none" aria-label="Chart cycle perbandingan konsumsi RAM idle">
+                <circle cx="90" cy="90" r="74" stroke="#F0F0F0" stroke-width="11" />
+                <circle cx="90" cy="90" r="58" stroke="#F0F0F0" stroke-width="11" />
+                <circle cx="90" cy="90" r="42" stroke="#F0F0F0" stroke-width="11" />
+                <!-- Animated Rings: Velox 19%, Laragon 43%, XAMPP 100% -->
+                <circle class="cycle-ring" cx="90" cy="90" r="74" stroke="#0B0B0B" stroke-width="11" stroke-linecap="round" stroke-dasharray="464.96" stroke-dashoffset="464.96" data-target-offset="376.62" />
+                <circle class="cycle-ring" cx="90" cy="90" r="58" stroke="#737373" stroke-width="11" stroke-linecap="round" stroke-dasharray="364.42" stroke-dashoffset="364.42" data-target-offset="207.72" />
+                <circle class="cycle-ring" cx="90" cy="90" r="42" stroke="#C4C4C4" stroke-width="11" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="263.89" data-target-offset="0" />
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                <span class="text-[20px] font-semibold tracking-[-0.03em] text-[#0B0B0B] tabular-nums leading-none">~28</span>
+                <span class="mt-1 font-['Geist_Mono',monospace] text-[9px] tracking-[0.08em] uppercase text-[#737373]">MB RAM</span>
+              </div>
+            </div>
+
+            <div class="pt-4 border-t border-[#EAEAEA] space-y-2 text-[12.5px]">
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-2 font-semibold text-[#0B0B0B]"><span class="w-2.5 h-2.5 rounded-full bg-[#0B0B0B]"></span>Velox (Rust)</span>
+                <span class="font-['Geist_Mono',monospace] font-semibold text-[#0B0B0B] tabular-nums">~28 MB</span>
+              </div>
+              <div class="flex items-center justify-between text-[#525252]">
+                <span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-[#737373]"></span>Laragon</span>
+                <span class="font-['Geist_Mono',monospace] tabular-nums">~65 MB</span>
+              </div>
+              <div class="flex items-center justify-between text-[#737373]">
+                <span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-[#C4C4C4]"></span>XAMPP</span>
+                <span class="font-['Geist_Mono',monospace] tabular-nums">~150 MB</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Cycle Chart 3: Skor Fitur All-in-One -->
+          <article data-reveal data-delay="2" data-cycle-card class="bg-white border border-[#D4D4D4] p-6 sm:p-7 flex flex-col justify-between">
+            <div>
+              <p class="font-['Geist_Mono',monospace] text-[9.5px] tracking-[0.09em] uppercase text-[#888888]">03 &mdash; FITUR ALL-IN-ONE</p>
+              <h3 class="mt-1.5 text-[16px] font-semibold tracking-[-0.015em] text-[#0B0B0B]">Kelengkapan Tools Bawaan</h3>
+              <p class="mt-1 text-[12.5px] text-[#666666]">Auto-ERD, Mini-Postman, Share URL, Multi-PHP, Port Doctor.</p>
+            </div>
+
+            <div class="my-6 flex items-center justify-center relative">
+              <svg class="w-[172px] h-[172px]" viewBox="0 0 180 180" fill="none" aria-label="Chart cycle perbandingan kelengkapan fitur bawaan">
+                <circle cx="90" cy="90" r="74" stroke="#F0F0F0" stroke-width="11" />
+                <circle cx="90" cy="90" r="58" stroke="#F0F0F0" stroke-width="11" />
+                <circle cx="90" cy="90" r="42" stroke="#F0F0F0" stroke-width="11" />
+                <!-- Animated Rings: Velox 100%, Laragon 60%, XAMPP 30% -->
+                <circle class="cycle-ring" cx="90" cy="90" r="74" stroke="#0B0B0B" stroke-width="11" stroke-linecap="round" stroke-dasharray="464.96" stroke-dashoffset="464.96" data-target-offset="0" />
+                <circle class="cycle-ring" cx="90" cy="90" r="58" stroke="#737373" stroke-width="11" stroke-linecap="round" stroke-dasharray="364.42" stroke-dashoffset="364.42" data-target-offset="145.77" />
+                <circle class="cycle-ring" cx="90" cy="90" r="42" stroke="#C4C4C4" stroke-width="11" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="263.89" data-target-offset="184.72" />
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                <span class="text-[20px] font-semibold tracking-[-0.03em] text-[#0B0B0B] tabular-nums leading-none">10/10</span>
+                <span class="mt-1 font-['Geist_Mono',monospace] text-[9px] tracking-[0.08em] uppercase text-[#737373]">SKOR VELOX</span>
+              </div>
+            </div>
+
+            <div class="pt-4 border-t border-[#EAEAEA] space-y-2 text-[12.5px]">
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-2 font-semibold text-[#0B0B0B]"><span class="w-2.5 h-2.5 rounded-full bg-[#0B0B0B]"></span>Velox v1.1</span>
+                <span class="font-['Geist_Mono',monospace] font-semibold text-[#0B0B0B] tabular-nums">10 / 10</span>
+              </div>
+              <div class="flex items-center justify-between text-[#525252]">
+                <span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-[#737373]"></span>Laragon</span>
+                <span class="font-['Geist_Mono',monospace] tabular-nums">6 / 10</span>
+              </div>
+              <div class="flex items-center justify-between text-[#737373]">
+                <span class="inline-flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-[#C4C4C4]"></span>XAMPP</span>
+                <span class="font-['Geist_Mono',monospace] tabular-nums">3 / 10</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
         <!-- Desktop Table (md+) -->
-        <div class="hidden md:block mt-12 bg-white border border-[#1A1A1A]">
+        <div class="hidden md:block mt-10 bg-white border border-[#1A1A1A]">
           <table class="w-full text-left border-collapse">
             <thead>
               <tr class="border-b border-[#1A1A1A]">
@@ -1267,6 +1401,16 @@
           entries.forEach((entry) => {
             if (entry.isIntersecting) {
               entry.target.setAttribute('data-reveal', 'visible');
+              if (entry.target.hasAttribute('data-cycle-card')) {
+                entry.target.querySelectorAll('.cycle-ring').forEach((ring, i) => {
+                  const target = ring.getAttribute('data-target-offset');
+                  if (target !== null) {
+                    setTimeout(() => {
+                      ring.style.strokeDashoffset = target;
+                    }, 120 + i * 110);
+                  }
+                });
+              }
               io.unobserve(entry.target);
             }
           });
