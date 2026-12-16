@@ -101,7 +101,7 @@ pub fn FloatingRail(
 
             button {
                 r#type: "button",
-                title: "API Tester (Mini-Postman)",
+                title: "API Tester",
                 aria_label: "API Tester",
                 class: "{api_cls}",
                 onclick: move |_| on_select_tab.call(ActiveTab::ApiTester),

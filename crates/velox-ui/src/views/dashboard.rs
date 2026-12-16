@@ -412,10 +412,7 @@ pub fn DashboardView(
                 article { class: "bento-card panel-col-8",
                     div {
                         div { class: "section-header-inline",
-                            div {
-                                h1 { class: "card-title", "Services" }
-                                p { class: "muted-text text-xs", "Kontrol Web Server & MySQL per layanan atau nyalakan sekaligus lewat Start All." }
-                            }
+                            h1 { class: "card-title", "Services" }
                             button {
                                 r#type: "button",
                                 class: "btn-outline-pill btn-sm",

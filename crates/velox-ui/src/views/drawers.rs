@@ -36,12 +36,7 @@ pub fn RuntimeSetupModal(
         div { class: "drawer-backdrop",
             div { class: "modal-card bento-card",
                 div { class: "modal-header-nowrap",
-                    div {
-                        h2 { class: "card-title", "Manajemen PHP & MySQL Portable" }
-                        p { class: "muted-text text-xs",
-                            "Diunduh resmi & disimpan terpisah di dalam folder Velox (aman dari bentrok XAMPP)."
-                        }
-                    }
+                    h2 { class: "card-title", "PHP & MySQL Portable" }
                     button {
                         r#type: "button",
                         class: "btn-outline-pill btn-sm",

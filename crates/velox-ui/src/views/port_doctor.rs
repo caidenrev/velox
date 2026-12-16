@@ -35,9 +35,6 @@ pub fn PortDoctorView(
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "Netstat & Port Doctor" }
-                    p { class: "muted-text text-sm",
-                        "Deteksi konflik port, pindah port manual (Switch Port), atau reset balik ke default 80 & 3306."
-                    }
                 }
                 div { class: "right-button-pair",
                     button {
@@ -63,12 +60,7 @@ pub fn PortDoctorView(
 
             section { class: "bento-card mt-5",
                 div { class: "card-head",
-                    div {
-                        h2 { class: "card-title", "Switch & Reset Port" }
-                        p { class: "muted-text text-xs",
-                            "Ubah port Web Server atau MySQL ke angka yang diinginkan (php.ini otomatis ikut sinkron)."
-                        }
-                    }
+                    h2 { class: "card-title", "Switch & Reset Port" }
                     button {
                         r#type: "button",
                         class: "btn-outline-pill btn-sm",

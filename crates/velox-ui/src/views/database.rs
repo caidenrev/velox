@@ -385,9 +385,6 @@ pub fn DatabaseView(
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "Database Studio" }
-                    p { class: "muted-text text-sm",
-                        "Pengganti phpMyAdmin & HeidiSQL bawaan: Table Editor, SQL Query Runner, Auto-ERD Diagram, dan Import/Export .sql."
-                    }
                 }
                 div { class: "right-button-pair",
                     span { class: "port-chip tabular-nums", "127.0.0.1:{mariadb_port}" }
@@ -1115,12 +1112,7 @@ pub fn DatabaseView(
                                 rsx! {
                                     div { class: "mt-3",
                                         div { class: "card-head",
-                                            div {
-                                                h2 { class: "card-title", "Buat Database Baru" }
-                                                p { class: "muted-text text-xs",
-                                                    "Database otomatis menggunakan charset utf8mb4_unicode_ci (aman untuk Laravel, PHP, dan emoji)."
-                                                }
-                                            }
+                                            h2 { class: "card-title", "Buat Database Baru" }
                                             button {
                                                 r#type: "button",
                                                 class: "btn-outline-pill btn-sm",
@@ -1231,10 +1223,8 @@ pub fn DatabaseView(
                                     div { class: "mt-3",
                                         div { class: "card-head",
                                             div {
-                                                h2 { class: "card-title", "Buat Tabel Baru (Table Designer)" }
-                                                p { class: "muted-text text-xs",
-                                                    "Database tujuan: {target_db} · Susun kolom, tipe data, Primary Key, dan Auto Increment."
-                                                }
+                                                h2 { class: "card-title", "Buat Tabel Baru" }
+                                                p { class: "muted-text text-xs", "Database: {target_db}" }
                                             }
                                             button {
                                                 r#type: "button",
@@ -1446,9 +1436,7 @@ pub fn DatabaseView(
                                         div { class: "card-head",
                                             div {
                                                 h2 { class: "card-title", "Import & Export File .sql" }
-                                                p { class: "muted-text text-xs",
-                                                    "Database aktif: {target_db} · Streaming langsung via mariadb.exe / mariadb-dump.exe (aman untuk dump ratusan MB)."
-                                                }
+                                                p { class: "muted-text text-xs", "Database: {target_db}" }
                                             }
                                             button {
                                                 r#type: "button",
