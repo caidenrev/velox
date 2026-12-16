@@ -611,89 +611,86 @@ pub fn DashboardView(
                     }
                 }
 
-                // Right: Single-Column Scrollable Quick Actions Card (100% SVG Icons)
+                // Right: Minimalist Single-Column Scrollable Quick Actions Card (100% SVG Icons)
                 aside { class: "bento-card panel-col-4",
-                    div { class: "section-header-inline",
-                        h2 { class: "card-title", "Quick Actions" }
-                        span { class: "muted-text text-xs", "Scroll" }
-                    }
+                    h2 { class: "card-title", style: "font-size: 14.5px;", "Quick Actions" }
 
-                    div { class: "quick-actions-scroll mt-3",
+                    div { class: "quick-actions-scroll",
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_navigate.call(ActiveTab::Database),
                             span { class: "quick-tile-left",
-                                IconDatabase { size: 15 }
-                                span { "Database Manager" }
+                                IconDatabase { size: 14 }
+                                span { "Database" }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_terminal.call(()),
                             span { class: "quick-tile-left",
-                                IconTerminal { size: 15 }
-                                span { "Terminal (www)" }
+                                IconTerminal { size: 14 }
+                                span { "Terminal" }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_mysql_cli.call(()),
                             span { class: "quick-tile-left",
-                                IconTerminal { size: 15 }
+                                IconTerminal { size: 14 }
                                 span { "MySQL CLI" }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_web.call(()),
                             span { class: "quick-tile-left",
-                                IconGlobe { size: 15 }
-                                span { "Open Web (localhost)" }
+                                IconGlobe { size: 14 }
+                                span { "Open Web" }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| bottom_tab.set(BottomTab::Folders),
                             span { class: "quick-tile-left",
-                                IconFolder { size: 15 }
-                                span { "Folders & Configs" }
+                                IconFolder { size: 14 }
+                                span { "Folders" }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_navigate.call(ActiveTab::PortDoctor),
                             span { class: "quick-tile-left",
-                                IconActivity { size: 15 }
+                                IconActivity { size: 14 }
                                 span {
                                     if conflict_count > 0 {
                                         "Netstat ({conflict_count})"
                                     } else {
-                                        "Netstat & Port Doctor"
+                                        "Netstat"
                                     }
                                 }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                         button {
                             r#type: "button",
                             class: "quick-tile",
                             onclick: move |_| on_open_runtimes.call(()),
                             span { class: "quick-tile-left",
-                                IconPackage { size: 15 }
-                                span { "PHP & MySQL Runtimes" }
+                                IconPackage { size: 14 }
+                                span { "Runtimes" }
                             }
-                            IconExternalLink { size: 12 }
+                            IconExternalLink { size: 11 }
                         }
                     }
                 }
