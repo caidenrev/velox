@@ -81,14 +81,164 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let any_running = running_services > 0;
     let conflict_count = snap.ports.iter().filter(|p| p.conflict).count();
 
+    // Initialize subtle Web Audio tactile click & theme-morph sounds once per WebView session.
+    use_effect(move || {
+        let _ = document::eval(
+            r#"
+            (function() {
+                if (window.__veloxAudioInit) return;
+                window.__veloxAudioInit = true;
+
+                var audioCtx = null;
+                function getCtx() {
+                    if (!audioCtx) {
+                        var AC = window.AudioContext || window.webkitAudioContext;
+                        if (!AC) return null;
+                        audioCtx = new AC();
+                    }
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume().catch(function() {});
+                    }
+                    return audioCtx;
+                }
+
+                function playTone(fStart, fEnd, durSec, peakGain, type, filterHz) {
+                    try {
+                        var ctx = getCtx();
+                        if (!ctx) return;
+                        var now = ctx.currentTime;
+                        var osc = ctx.createOscillator();
+                        var gain = ctx.createGain();
+                        var filter = ctx.createBiquadFilter();
+
+                        osc.type = type || 'sine';
+                        osc.frequency.setValueAtTime(fStart, now);
+                        osc.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd), now + durSec);
+
+                        filter.type = 'lowpass';
+                        filter.frequency.setValueAtTime(filterHz || 1900, now);
+
+                        gain.gain.setValueAtTime(0.0001, now);
+                        gain.gain.linearRampToValueAtTime(peakGain, now + 0.003);
+                        gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
+
+                        osc.connect(filter);
+                        filter.connect(gain);
+                        gain.connect(ctx.destination);
+
+                        osc.start(now);
+                        osc.stop(now + durSec + 0.01);
+                    } catch (e) {}
+                }
+
+                window.__veloxAudio = {
+                    playClick: function() {
+                        playTone(640, 240, 0.022, 0.045, 'triangle', 1750);
+                    },
+                    playNav: function() {
+                        playTone(520, 310, 0.032, 0.055, 'sine', 1600);
+                    },
+                    playThemeMorph: function(toDark) {
+                        if (toDark) {
+                            playTone(520, 330, 0.14, 0.052, 'sine', 1400);
+                            setTimeout(function() { playTone(330, 245, 0.12, 0.032, 'sine', 1100); }, 45);
+                        } else {
+                            playTone(370, 560, 0.13, 0.052, 'sine', 2000);
+                            setTimeout(function() { playTone(560, 740, 0.12, 0.032, 'sine', 2200); }, 45);
+                        }
+                    }
+                };
+
+                document.addEventListener('pointerdown', function(ev) {
+                    if (ev.button !== 0) return;
+                    var el = ev.target && ev.target.closest
+                        ? ev.target.closest('button, .nav-pill, .rail-btn, .seg-btn, .quick-tile, .db-list-btn, .api-route-item, .brand-mark-wrap, a')
+                        : null;
+                    if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+                    if (el.id === 'velox-theme-toggle') return;
+                    if (el.classList.contains('nav-pill') || el.classList.contains('rail-btn') || el.classList.contains('seg-btn')) {
+                        window.__veloxAudio.playNav();
+                    } else {
+                        window.__veloxAudio.playClick();
+                    }
+                }, true);
+            })();
+            "#,
+        );
+    });
+
     let client_theme = client.clone();
     let on_toggle_theme = move |_| {
         let next = match snapshot.read().settings.theme {
             ThemeMode::Light => ThemeMode::Dark,
             ThemeMode::Dark => ThemeMode::Light,
         };
+        let to_dark = matches!(next, ThemeMode::Dark);
         let c = client_theme.clone();
+
         spawn(async move {
+            let script = format!(
+                r#"
+                (function() {{
+                    var toDark = {to_dark};
+                    if (window.__veloxAudio) window.__veloxAudio.playThemeMorph(toDark);
+
+                    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    if (!document.startViewTransition || reduced) {{
+                        dioxus.send("ready");
+                        return;
+                    }}
+
+                    var btn = document.getElementById('velox-theme-toggle');
+                    var rect = btn ? btn.getBoundingClientRect() : null;
+                    var x = rect ? (rect.left + rect.width / 2) : 44;
+                    var y = rect ? (rect.top + rect.height / 2) : (window.innerHeight / 2);
+                    var endR = Math.hypot(
+                        Math.max(x, window.innerWidth - x),
+                        Math.max(y, window.innerHeight - y)
+                    );
+
+                    var transition = document.startViewTransition(function() {{
+                        return new Promise(function(resolve) {{
+                            window.__veloxResolveTheme = resolve;
+                            dioxus.send("ready");
+                            setTimeout(resolve, 260);
+                        }});
+                    }});
+
+                    transition.ready.then(function() {{
+                        document.documentElement.animate(
+                            {{
+                                clipPath: [
+                                    'circle(0px at ' + x + 'px ' + y + 'px)',
+                                    'circle(' + endR + 'px at ' + x + 'px ' + y + 'px)'
+                                ]
+                            }},
+                            {{
+                                duration: 520,
+                                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                                pseudoElement: '::view-transition-new(root)'
+                            }}
+                        );
+                    }}).catch(function() {{}});
+                }})();
+                "#
+            );
+
+            let mut eval = document::eval(&script);
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(220),
+                eval.recv::<String>(),
+            )
+            .await;
+
+            // Apply theme optimistically while Chromium holds the OLD snapshot for the morph
+            snapshot.write().settings.theme = next;
+            tokio::time::sleep(std::time::Duration::from_millis(24)).await;
+            let _ = document::eval(
+                "if (window.__veloxResolveTheme) { window.__veloxResolveTheme(); window.__veloxResolveTheme = null; }",
+            );
+
             if let Ok(IpcResponse::Snapshot(s)) = c.call(IpcRequest::SetTheme(next)).await {
                 snapshot.set(s);
             }

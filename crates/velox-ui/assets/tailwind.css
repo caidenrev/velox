@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
 /* Offline Monochrome Bento Stylesheet — XAMPP/Laragon Control Panel Edition */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -7,7 +9,13 @@ html, body {
   margin: 0;
   padding: 0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 /* Modern ultra-thin custom scrollbar (Chromium / WebView2) */
@@ -1869,6 +1877,43 @@ html, body {
 .project-card:hover,
 .kpi-card:hover {
   transform: translateY(-2px);
+}
+
+/* ── Theme Morph View Transition (Circular Ripple from Theme Button) ── */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+@keyframes themeIconMorphIn {
+  from {
+    opacity: 0;
+    transform: rotate(-75deg) scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.theme-icon-morph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: themeIconMorphIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rail-theme-btn:active .theme-icon-morph {
+  transform: scale(0.84) rotate(18deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
