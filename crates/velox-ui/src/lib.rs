@@ -618,6 +618,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
             div { class: "velox-container",
                 TopHeader {
                     active_tab: *active_tab.read(),
+                    theme: snap.settings.theme,
                     running_services,
                     conflict_count,
                     any_running,
