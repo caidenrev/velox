@@ -9,6 +9,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use crate::analytics::{HttpTrafficStats, WorkspaceAnalytics};
+use crate::api_tester::{ApiRequestSpec, ApiResponseSnapshot, HistoryEntry, SavedCollection};
 use crate::config::{AppSettings, ThemeMode};
 use crate::desktop_actions::{
     open_config_in_editor, open_directory, open_local_url, open_mysql_terminal,
@@ -19,6 +20,7 @@ use crate::log_hub::{LogEntry, ServiceId};
 use crate::net_trust::HostsFileEditor;
 use crate::port_doctor::{PortDoctor, PortStatus};
 use crate::projects::{ProjectRecord, ProjectRunState};
+use crate::route_scanner::DiscoveredRoute;
 use crate::runtimes::{DownloadProgress, RuntimeKind};
 use crate::supervisor::ServiceState;
 use crate::VeloxEngine;
@@ -91,6 +93,18 @@ pub enum IpcRequest {
     StopProject(String),
     SyncProjectEnv(String),
     RunElevatedNetSetup,
+    ScanProjectRoutes(String),
+    ExecuteApiRequest(ApiRequestSpec),
+    ListApiCollections,
+    SaveApiCollectionItem {
+        collection: String,
+        request: ApiRequestSpec,
+    },
+    DeleteApiCollectionItem {
+        collection: String,
+        request_id: String,
+    },
+    ListApiHistory,
     RecentLogs(Option<ServiceId>),
 }
 
@@ -99,6 +113,10 @@ pub enum IpcResponse {
     Snapshot(EngineSnapshot),
     Logs(Vec<LogEntry>),
     PortShifted(u16),
+    Routes(Vec<DiscoveredRoute>),
+    ApiResponse(ApiResponseSnapshot),
+    ApiCollections(Vec<SavedCollection>),
+    ApiHistory(Vec<HistoryEntry>),
     Ack,
     Error(String),
 }
@@ -463,6 +481,36 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
             &engine.paths.certs_dir,
         ) {
             Ok(()) => IpcResponse::Ack,
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ScanProjectRoutes(id) => match engine.scan_project_routes(&id).await {
+            Ok(routes) => IpcResponse::Routes(routes),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ExecuteApiRequest(spec) => match engine.execute_api_request(spec).await {
+            Ok(resp) => IpcResponse::ApiResponse(resp),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ListApiCollections => match engine.list_api_collections() {
+            Ok(cols) => IpcResponse::ApiCollections(cols),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::SaveApiCollectionItem {
+            collection,
+            request,
+        } => match engine.save_api_collection_item(&collection, request) {
+            Ok(cols) => IpcResponse::ApiCollections(cols),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::DeleteApiCollectionItem {
+            collection,
+            request_id,
+        } => match engine.delete_api_collection_item(&collection, &request_id) {
+            Ok(cols) => IpcResponse::ApiCollections(cols),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ListApiHistory => match engine.list_api_history() {
+            Ok(hist) => IpcResponse::ApiHistory(hist),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
         IpcRequest::RecentLogs(filter) => {

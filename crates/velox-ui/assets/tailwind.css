@@ -1228,3 +1228,169 @@ html, body {
   gap: 8px;
   font-size: 12.5px;
 }
+
+/* Sprint 3: Smart Mini-Postman / API Tester Workspace */
+.api-grid-12 {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.api-sidebar-col {
+  grid-column: span 4 / span 4;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.api-main-col {
+  grid-column: span 8 / span 8;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 1020px) {
+  .api-sidebar-col, .api-main-col {
+    grid-column: span 12 / span 12;
+  }
+}
+
+.api-url-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.velox-select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background-color: #F7F8F6;
+  color: #141517;
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+.velox-shell[data-theme="dark"] .velox-select {
+  background-color: #111214;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+.velox-textarea {
+  width: 100%;
+  min-height: 150px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background-color: #F7F8F6;
+  color: #141517;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
+.velox-shell[data-theme="dark"] .velox-textarea {
+  background-color: #111214;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #F4F5F6;
+}
+
+.api-route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.api-route-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  background-color: #F7F8F6;
+  color: #141517;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+
+.api-route-item:hover {
+  background-color: #ECEEEB;
+}
+
+.velox-shell[data-theme="dark"] .api-route-item {
+  background-color: #202227;
+  border-color: rgba(255, 255, 255, 0.06);
+  color: #F4F5F6;
+}
+
+.velox-shell[data-theme="dark"] .api-route-item:hover {
+  background-color: #2A2D34;
+}
+
+.method-pill {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.method-get { background: #E7F6EC; color: #15803D; }
+.method-post { background: #DBEAFE; color: #1D4ED8; }
+.method-put, .method-patch { background: #FEF3C7; color: #B45309; }
+.method-delete { background: #FEE2E2; color: #B91C1C; }
+
+.velox-shell[data-theme="dark"] .method-get { background: #173524; color: #4ADE80; }
+.velox-shell[data-theme="dark"] .method-post { background: #172554; color: #60A5FA; }
+.velox-shell[data-theme="dark"] .method-put,
+.velox-shell[data-theme="dark"] .method-patch { background: #3A2B12; color: #FBBF24; }
+.velox-shell[data-theme="dark"] .method-delete { background: #3B1818; color: #F87171; }
+
+.kv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.json-viewer {
+  margin-top: 12px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: #111214;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #E5E7EB;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.jt-key { color: #93C5FD; }
+.jt-str { color: #86EFAC; }
+.jt-num { color: #FCD34D; }
+.jt-bool { color: #F9A8D4; }
+.jt-null { color: #9CA3AF; }
+.jt-punct { color: #9CA3AF; }

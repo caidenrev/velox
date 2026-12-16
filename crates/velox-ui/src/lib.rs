@@ -1,5 +1,6 @@
 pub mod components;
 pub mod icons;
+pub mod json_highlight;
 pub mod views;
 
 use dioxus::prelude::*;
@@ -14,6 +15,7 @@ use velox_engine::{
 use components::{FloatingRail, TopHeader};
 use icons::IconClose;
 use views::{
+    api_tester::ApiTesterView,
     dashboard::DashboardView,
     drawers::RuntimeSetupModal,
     port_doctor::PortDoctorView,
@@ -42,6 +44,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let client = props.client.clone();
     let mut snapshot = use_signal(|| props.initial_snapshot.clone());
     let mut active_tab = use_signal(|| ActiveTab::Dashboard);
+    let mut selected_api_project = use_signal(|| None::<String>);
     let mut runtimes_open = use_signal(|| false);
     let mut status_banner = use_signal(|| None::<String>);
     let mut is_busy = use_signal(|| false);
@@ -613,13 +616,18 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                             on_stop_project: trigger_stop_project,
                             on_sync_env: trigger_sync_env,
                             on_open_url: open_url_proj,
+                            on_open_api: move |pid: String| {
+                                selected_api_project.set(Some(pid));
+                                active_tab.set(ActiveTab::ApiTester);
+                            },
                             on_run_net_setup: trigger_net_setup,
                         }
                     },
                     ActiveTab::ApiTester => rsx! {
-                        MilestonePreviewCard {
-                            title: "API Tester (Smart Mini-Postman Bawaan)",
-                            subtitle: "Hadir di Sprint 3 — otomatis membaca daftar endpoint API dari project Laravel & Next.js kamu untuk langsung ditest tanpa buka Postman.",
+                        ApiTesterView {
+                            client: client.clone(),
+                            projects: snap.projects.iter().map(|(p, _)| p.clone()).collect(),
+                            initial_project_id: selected_api_project.read().clone(),
                         }
                     },
                     ActiveTab::Database => rsx! {
@@ -902,6 +910,7 @@ mod tests {
                     on_stop_project: move |_| {},
                     on_sync_env: move |_| {},
                     on_open_url: move |_| {},
+                    on_open_api: move |_| {},
                     on_run_net_setup: move |_| {},
                 }
             }
@@ -922,6 +931,40 @@ mod tests {
             assert!(
                 !html.contains(forbidden),
                 "ProjectsView must not contain emoji/symbol `{forbidden}`"
+            );
+        }
+    }
+
+    #[test]
+    fn renders_api_tester_workspace_with_route_scanner_and_zero_emojis() {
+        #[component]
+        fn ApiTesterHarness() -> Element {
+            rsx! {
+                ApiTesterView {
+                    client: IpcClient::new(54321, "test-token".into()),
+                    projects: Vec::new(),
+                    initial_project_id: None,
+                }
+            }
+        }
+
+        let mut vdom = VirtualDom::new(ApiTesterHarness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("API Tester"));
+        assert!(html.contains("Scan Routes"));
+        assert!(html.contains("Collections"));
+        assert!(html.contains("History"));
+        assert!(html.contains("Send"));
+        assert!(html.contains("Params"));
+        assert!(html.contains("Headers"));
+        assert!(html.contains("Auth"));
+        assert!(html.contains("JSON Body"));
+        assert!(html.contains("Format JSON"));
+        for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {
+            assert!(
+                !html.contains(forbidden),
+                "ApiTesterView must not contain emoji/symbol `{forbidden}`"
             );
         }
     }
