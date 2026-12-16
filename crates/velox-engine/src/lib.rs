@@ -6,6 +6,7 @@ pub mod fastcgi;
 pub mod ipc;
 pub mod log_hub;
 pub mod port_doctor;
+pub mod projects;
 pub mod runtimes;
 pub mod supervisor;
 pub mod web_server;
