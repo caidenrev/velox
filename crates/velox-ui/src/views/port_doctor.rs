@@ -10,17 +10,31 @@ pub fn PortDoctorView(
     on_kill_pid: EventHandler<u32>,
     on_shift_http: EventHandler<()>,
     on_shift_mariadb: EventHandler<()>,
+    on_set_http_port: EventHandler<u16>,
+    on_set_mariadb_port: EventHandler<u16>,
+    on_reset_ports: EventHandler<()>,
 ) -> Element {
     let conflicts = ports.iter().filter(|p| p.conflict).count();
+    let mut http_input = use_signal(|| http_port.to_string());
+    let mut db_input = use_signal(|| mariadb_port.to_string());
+    let mut prev_http = use_signal(|| http_port);
+    let mut prev_db = use_signal(|| mariadb_port);
+    let mut port_err = use_signal(|| None::<String>);
+
+    if *prev_http.peek() != http_port {
+        prev_http.set(http_port);
+        http_input.set(http_port.to_string());
+    }
+    if *prev_db.peek() != mariadb_port {
+        prev_db.set(mariadb_port);
+        db_input.set(mariadb_port.to_string());
+    }
 
     rsx! {
         main { class: "velox-main",
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "Netstat & Port Doctor" }
-                    p { class: "muted-text text-sm",
-                        "Deteksi siapa yang memakai port 80 / 3306 supaya tidak gagal start seperti di XAMPP—tinggal klik Kill atau Shift Port."
-                    }
                 }
                 div { class: "right-button-pair",
                     button {
@@ -40,6 +54,119 @@ pub fn PortDoctorView(
                         class: "btn-primary-pill",
                         onclick: move |_| on_refresh.call(()),
                         "Rescan Ports"
+                    }
+                }
+            }
+
+            section { class: "bento-card mt-5",
+                div { class: "card-head",
+                    h2 { class: "card-title", "Switch & Reset Port" }
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| {
+                            port_err.set(None);
+                            on_reset_ports.call(());
+                        },
+                        "Reset ke Default (80 & 3306)"
+                    }
+                }
+
+                if let Some(ref err) = *port_err.read() {
+                    div { class: "notice-banner mt-3", "{err}" }
+                }
+
+                div { class: "two-col-grid mt-3",
+                    div { class: "service-row-card",
+                        div { class: "form-field", style: "width: 100%;",
+                            label { class: "form-label", "Web Server (HTTP) — aktif :{http_port}" }
+                            div { class: "row-actions",
+                                input {
+                                    class: "velox-input tabular-nums",
+                                    style: "max-width: 110px;",
+                                    value: "{http_input}",
+                                    oninput: move |e| http_input.set(e.value()),
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-primary-pill btn-sm",
+                                    onclick: move |_| {
+                                        match http_input.read().trim().parse::<u16>() {
+                                            Ok(p) if p > 0 => {
+                                                port_err.set(None);
+                                                on_set_http_port.call(p);
+                                            }
+                                            _ => port_err.set(Some("Port HTTP harus angka 1–65535.".into())),
+                                        }
+                                    },
+                                    "Terapkan"
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-outline-pill btn-sm",
+                                    onclick: move |_| {
+                                        port_err.set(None);
+                                        on_set_http_port.call(80);
+                                    },
+                                    ":80"
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-outline-pill btn-sm",
+                                    onclick: move |_| {
+                                        port_err.set(None);
+                                        on_set_http_port.call(8080);
+                                    },
+                                    ":8080"
+                                }
+                            }
+                        }
+                    }
+
+                    div { class: "service-row-card",
+                        div { class: "form-field", style: "width: 100%;",
+                            label { class: "form-label", "MySQL / MariaDB — aktif :{mariadb_port}" }
+                            div { class: "row-actions",
+                                input {
+                                    class: "velox-input tabular-nums",
+                                    style: "max-width: 110px;",
+                                    value: "{db_input}",
+                                    oninput: move |e| db_input.set(e.value()),
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-primary-pill btn-sm",
+                                    onclick: move |_| {
+                                        match db_input.read().trim().parse::<u16>() {
+                                            Ok(p) if p > 0 => {
+                                                port_err.set(None);
+                                                on_set_mariadb_port.call(p);
+                                            }
+                                            _ => port_err.set(Some("Port MySQL harus angka 1–65535.".into())),
+                                        }
+                                    },
+                                    "Terapkan"
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-outline-pill btn-sm",
+                                    onclick: move |_| {
+                                        port_err.set(None);
+                                        on_set_mariadb_port.call(3306);
+                                    },
+                                    ":3306"
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-outline-pill btn-sm",
+                                    onclick: move |_| {
+                                        port_err.set(None);
+                                        on_set_mariadb_port.call(3307);
+                                    },
+                                    ":3307"
+                                }
+                            }
+                        }
                     }
                 }
             }

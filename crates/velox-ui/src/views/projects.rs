@@ -70,9 +70,6 @@ pub fn ProjectsView(
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "Projects" }
-                    p { class: "muted-text text-sm",
-                        "Auto-domain *.test + HTTPS lokal untuk Next.js, React/Vite, Laravel, dan PHP dengan Sleep/Wake hemat RAM."
-                    }
                 }
                 div { class: "right-button-pair",
                     if !hosts_synced {

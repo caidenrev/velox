@@ -77,9 +77,6 @@ pub fn StorageView(
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "Storage & Folders" }
-                    p { class: "muted-text text-sm",
-                        "Detail penyimpanan seluruh projek di folder www, ukuran database MySQL, serta akses cepat folder & konfigurasi."
-                    }
                 }
                 div { class: "right-button-pair",
                     button {

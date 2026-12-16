@@ -282,9 +282,6 @@ pub fn ApiTesterView(
             div { class: "page-title-row",
                 div {
                     h1 { class: "page-title", "API Tester" }
-                    p { class: "muted-text text-sm",
-                        "Smart Mini-Postman bawaan (bebas CORS, otomatis percaya HTTPS *.test lokal & auto-scan route Laravel/Next.js)."
-                    }
                 }
             }
 
