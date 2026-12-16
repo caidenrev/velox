@@ -133,18 +133,18 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
 
                 window.__veloxAudio = {
                     playClick: function() {
-                        playTone(640, 240, 0.022, 0.045, 'triangle', 1750);
+                        playTone(760, 260, 0.032, 0.42, 'triangle', 3200);
                     },
                     playNav: function() {
-                        playTone(520, 310, 0.032, 0.055, 'sine', 1600);
+                        playTone(580, 300, 0.045, 0.48, 'sine', 2800);
                     },
                     playThemeMorph: function(toDark) {
                         if (toDark) {
-                            playTone(520, 330, 0.14, 0.052, 'sine', 1400);
-                            setTimeout(function() { playTone(330, 245, 0.12, 0.032, 'sine', 1100); }, 45);
+                            playTone(540, 330, 0.16, 0.44, 'sine', 2400);
+                            setTimeout(function() { playTone(330, 245, 0.14, 0.30, 'sine', 1800); }, 45);
                         } else {
-                            playTone(370, 560, 0.13, 0.052, 'sine', 2000);
-                            setTimeout(function() { playTone(560, 740, 0.12, 0.032, 'sine', 2200); }, 45);
+                            playTone(380, 580, 0.15, 0.44, 'sine', 3000);
+                            setTimeout(function() { playTone(580, 760, 0.14, 0.30, 'sine', 3200); }, 45);
                         }
                     }
                 };
