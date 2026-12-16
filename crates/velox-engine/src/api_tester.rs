@@ -1,6 +1,8 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{HeaderName, HeaderValue, CONTENT_TYPE};
@@ -11,6 +13,14 @@ use crate::route_scanner::HttpMethod;
 
 pub const MAX_API_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_API_HISTORY_ITEMS: usize = 50;
+
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_id(prefix: &str) -> String {
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{}-{seq}", now_ms())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyValueRow {
@@ -48,7 +58,7 @@ pub struct ApiRequestSpec {
 impl ApiRequestSpec {
     pub fn simple_get(url: &str) -> Self {
         Self {
-            id: format!("req-{}", now_ms()),
+            id: next_id("req"),
             name: url.to_string(),
             method: HttpMethod::Get,
             url: url.to_string(),
@@ -61,6 +71,28 @@ impl ApiRequestSpec {
             auth: ApiAuth::None,
             body_json: String::new(),
         }
+    }
+
+    /// Returns a copy with auth tokens, passwords, and sensitive headers redacted before writing to `history.json`.
+    pub fn redacted_for_history(&self) -> Self {
+        let mut copy = self.clone();
+        copy.auth = match &self.auth {
+            ApiAuth::None => ApiAuth::None,
+            ApiAuth::Bearer { .. } => ApiAuth::Bearer {
+                token: String::new(),
+            },
+            ApiAuth::Basic { username, .. } => ApiAuth::Basic {
+                username: username.clone(),
+                password: String::new(),
+            },
+        };
+        for h in &mut copy.headers {
+            let k = h.key.trim().to_ascii_lowercase();
+            if matches!(k.as_str(), "authorization" | "cookie" | "x-api-key") {
+                h.value = "[redacted]".into();
+            }
+        }
+        copy
     }
 }
 
@@ -129,18 +161,27 @@ impl ApiRunner {
                 .next()
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if host_part.starts_with("localhost")
-                || host_part.starts_with("127.0.0.1")
-                || host_part.starts_with("[::1]")
-            {
+            let is_loopback = host_part == "localhost"
+                || host_part.starts_with("localhost:")
+                || host_part == "127.0.0.1"
+                || host_part.starts_with("127.0.0.1:")
+                || host_part == "[::1]"
+                || host_part.starts_with("[::1]:");
+            if is_loopback {
                 format!("http://{trimmed}")
             } else {
                 format!("https://{trimmed}")
             }
         };
 
-        reqwest::Url::parse(&with_scheme)
-            .map_err(|e| EngineError::Runtime(format!("Format URL tidak valid ({trimmed}): {e}")))
+        let parsed = reqwest::Url::parse(&with_scheme)
+            .map_err(|e| EngineError::Runtime(format!("Format URL tidak valid ({trimmed}): {e}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(EngineError::Runtime(
+                "Hanya protokol http:// atau https:// yang didukung.".into(),
+            ));
+        }
+        Ok(parsed)
     }
 
     pub async fn execute(&self, spec: &ApiRequestSpec) -> Result<ApiResponseSnapshot, EngineError> {
@@ -167,12 +208,13 @@ impl ApiRunner {
             if row.key.trim().eq_ignore_ascii_case("content-type") {
                 has_content_type = true;
             }
-            if let (Ok(name), Ok(val)) = (
-                HeaderName::from_bytes(row.key.trim().as_bytes()),
-                HeaderValue::from_str(row.value.trim()),
-            ) {
-                req_builder = req_builder.header(name, val);
-            }
+            let name = HeaderName::from_bytes(row.key.trim().as_bytes()).map_err(|e| {
+                EngineError::Runtime(format!("Nama header tidak valid \"{}\": {e}", row.key))
+            })?;
+            let val = HeaderValue::from_str(row.value.trim()).map_err(|e| {
+                EngineError::Runtime(format!("Nilai header \"{}\" tidak valid: {e}", row.key))
+            })?;
+            req_builder = req_builder.header(name, val);
         }
 
         match &spec.auth {
@@ -233,23 +275,45 @@ impl ApiRunner {
         let elapsed_ms = started.elapsed().as_millis() as u64;
         let size_bytes = raw_bytes.len();
 
-        let (body_pretty, is_json, is_binary) = match std::str::from_utf8(&raw_bytes) {
-            Ok(text) if !text.contains('\0') => {
+        let valid_utf8_text: Option<&str> = match std::str::from_utf8(&raw_bytes) {
+            Ok(s) => Some(s),
+            Err(e) if truncated && e.error_len().is_none() => {
+                std::str::from_utf8(&raw_bytes[..e.valid_up_to()]).ok()
+            }
+            Err(_) => None,
+        };
+
+        let (body_pretty, is_json, is_binary, final_truncated) = match valid_utf8_text {
+            Some(text) if !text.contains('\0') => {
                 if !truncated {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
                         if let Ok(pretty) = serde_json::to_string_pretty(&val) {
-                            (pretty, true, false)
+                            if pretty.len() > MAX_API_PREVIEW_BYTES {
+                                let cut = floor_char_boundary(&pretty, MAX_API_PREVIEW_BYTES);
+                                (
+                                    format!(
+                                        "{}\n\n... [Response dipotong pada batas preview 2 MB]",
+                                        &pretty[..cut]
+                                    ),
+                                    false,
+                                    false,
+                                    true,
+                                )
+                            } else {
+                                (pretty, true, false, false)
+                            }
                         } else {
-                            (text.to_string(), false, false)
+                            (text.to_string(), false, false, false)
                         }
                     } else {
-                        (text.to_string(), false, false)
+                        (text.to_string(), false, false, false)
                     }
                 } else {
                     (
                         format!("{text}\n\n... [Response dipotong pada batas preview 2 MB]"),
                         false,
                         false,
+                        true,
                     )
                 }
             }
@@ -257,6 +321,7 @@ impl ApiRunner {
                 format!("[Binary payload: {size_bytes} bytes]"),
                 false,
                 true,
+                truncated,
             ),
         };
 
@@ -269,7 +334,7 @@ impl ApiRunner {
             body_pretty,
             is_json,
             is_binary,
-            truncated,
+            truncated: final_truncated,
         })
     }
 }
@@ -299,8 +364,9 @@ impl CollectionStore {
         } else {
             collection_name.trim().to_string()
         };
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if req.id.trim().is_empty() {
-            req.id = format!("req-{}", now_ms());
+            req.id = next_id("req");
         }
         if req.name.trim().is_empty() {
             req.name = format!("{} {}", req.method.as_str(), req.url);
@@ -329,6 +395,7 @@ impl CollectionStore {
         collection_name: &str,
         request_id: &str,
     ) -> Result<Vec<SavedCollection>, EngineError> {
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut cols = Self::load_all(collections_dir)?;
         for col in cols.iter_mut() {
             if col.name == collection_name {
@@ -355,14 +422,15 @@ impl CollectionStore {
         status_code: u16,
         elapsed_ms: u64,
     ) -> Result<Vec<HistoryEntry>, EngineError> {
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut hist = Self::load_history(collections_dir)?;
         let ts = now_ms();
         hist.insert(
             0,
             HistoryEntry {
-                id: format!("hist-{ts}"),
+                id: next_id("hist"),
                 timestamp_ms: ts,
-                request: req,
+                request: req.redacted_for_history(),
                 status_code,
                 elapsed_ms,
             },
@@ -388,6 +456,17 @@ fn save_json_atomic<T: Serialize>(dest: &Path, value: &T) -> Result<(), EngineEr
     }
     fs::rename(&tmp, dest)?;
     Ok(())
+}
+
+fn floor_char_boundary(s: &str, max_len: usize) -> usize {
+    if max_len >= s.len() {
+        return s.len();
+    }
+    let mut i = max_len;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
 }
 
 fn now_ms() -> u64 {
@@ -454,6 +533,20 @@ mod tests {
         let hist = CollectionStore::load_history(dir.path()).unwrap();
         assert_eq!(hist.len(), MAX_API_HISTORY_ITEMS);
         assert!(hist[0].request.url.ends_with("/54"));
+
+        // Verify secrets are redacted in persisted history
+        let mut secret_req = ApiRequestSpec::simple_get("https://kampus.test/api/me");
+        secret_req.auth = ApiAuth::Bearer {
+            token: "super-secret-jwt".into(),
+        };
+        secret_req.headers.push(KeyValueRow {
+            key: "Authorization".into(),
+            value: "Bearer super-secret-jwt".into(),
+            enabled: true,
+        });
+        CollectionStore::record_history(dir.path(), secret_req, 200, 5).unwrap();
+        let raw_hist = fs::read_to_string(dir.path().join("history.json")).unwrap();
+        assert!(!raw_hist.contains("super-secret-jwt"));
 
         let saved = CollectionStore::save_request(
             dir.path(),

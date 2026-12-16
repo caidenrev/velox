@@ -60,30 +60,38 @@ pub struct RouteScanner;
 
 impl RouteScanner {
     /// Parses `php artisan route:list --json` output even when PHP emits deprecation warnings
-    /// or banner lines before/after the JSON array.
+    /// (including warnings containing `[0]`) before/after the JSON array.
     pub fn parse_laravel_artisan_json(raw_stdout: &str) -> Result<Vec<DiscoveredRoute>, EngineError> {
-        let start = raw_stdout.find('[').ok_or_else(|| {
-            EngineError::Runtime(
-                "Output `php artisan route:list --json` tidak mengandung array JSON valid (cek syntax routes/api.php).".into(),
-            )
-        })?;
-        let end = raw_stdout.rfind(']').ok_or_else(|| {
-            EngineError::Runtime("Output JSON artisan route:list terpotong.".into())
-        })?;
-        if end < start {
-            return Err(EngineError::Runtime(
-                "Output JSON artisan route:list tidak valid.".into(),
-            ));
-        }
-
         #[derive(Deserialize)]
         struct ArtisanRouteRow {
             method: Option<String>,
             uri: Option<String>,
         }
 
-        let rows: Vec<ArtisanRouteRow> = serde_json::from_str(&raw_stdout[start..=end])
-            .map_err(|e| EngineError::Runtime(format!("Gagal membaca JSON route Laravel: {e}")))?;
+        let end = raw_stdout.rfind(']').ok_or_else(|| {
+            EngineError::Runtime(
+                "Output `php artisan route:list --json` tidak mengandung array JSON valid (cek syntax routes/api.php).".into(),
+            )
+        })?;
+
+        let mut parsed_rows: Option<Vec<ArtisanRouteRow>> = None;
+        let mut last_err = String::new();
+        for (start, _) in raw_stdout.match_indices('[') {
+            if start > end {
+                break;
+            }
+            match serde_json::from_str::<Vec<ArtisanRouteRow>>(&raw_stdout[start..=end]) {
+                Ok(rows) => {
+                    parsed_rows = Some(rows);
+                    break;
+                }
+                Err(e) => last_err = e.to_string(),
+            }
+        }
+
+        let rows = parsed_rows.ok_or_else(|| {
+            EngineError::Runtime(format!("Gagal membaca JSON route Laravel: {last_err}"))
+        })?;
 
         let mut routes = Vec::new();
         for row in rows {
@@ -91,10 +99,10 @@ impl RouteScanner {
                 continue;
             };
             let trimmed_uri = uri_raw.trim_start_matches('/');
-            // Skip internal Laravel/Ignition/Sanctum noise
+            // Skip internal Laravel/Ignition/Sanctum noise without dropping /upload or /update-*
             if trimmed_uri.starts_with("_ignition")
-                || trimmed_uri.starts_with("sanctum/csrf-cookie")
-                || trimmed_uri.starts_with("up")
+                || trimmed_uri == "sanctum/csrf-cookie"
+                || trimmed_uri == "up"
             {
                 continue;
             }
@@ -235,6 +243,7 @@ impl RouteScanner {
                 let output = tokio::time::timeout(
                     Duration::from_secs(10),
                     Command::new(&php_exe)
+                        .kill_on_drop(true)
                         .creation_flags(CREATE_NO_WINDOW)
                         .current_dir(&project.root_path)
                         .args(["artisan", "route:list", "--json"])
@@ -249,14 +258,20 @@ impl RouteScanner {
                 })??;
 
                 let stdout = String::from_utf8_lossy(&output.stdout);
-                if !output.status.success() && !stdout.contains('[') {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    return Err(EngineError::Runtime(format!(
-                        "Artisan route:list gagal: {}",
-                        stderr.trim()
-                    )));
+                match Self::parse_laravel_artisan_json(&stdout) {
+                    Ok(routes) => Ok(routes),
+                    Err(parse_err) => {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        if !stderr.trim().is_empty() {
+                            Err(EngineError::Runtime(format!(
+                                "Artisan route:list gagal: {}",
+                                stderr.trim()
+                            )))
+                        } else {
+                            Err(parse_err)
+                        }
+                    }
                 }
-                Self::parse_laravel_artisan_json(&stdout)
             }
             ProjectStack::NextJs => Self::scan_nextjs_routes(&project.root_path),
             ProjectStack::PlainPhp => Self::scan_plain_php_routes(&project.docroot),
@@ -444,9 +459,10 @@ mod tests {
 
     #[test]
     fn parses_laravel_routes_even_with_leading_php_warning_noise() {
-        let noisy = "PHP Deprecated: something in vendor.php on line 4\n\
+        let noisy = "PHP Warning: Undefined array key [0] in vendor.php on line 4\n\
                      [{\"method\":\"GET|HEAD\",\"uri\":\"api/mahasiswa\"},\
-                      {\"method\":\"POST\",\"uri\":\"api/login\"},\
+                      {\"method\":\"POST\",\"uri\":\"api/upload\"},\
+                      {\"method\":\"GET|HEAD\",\"uri\":\"up\"},\
                       {\"method\":\"GET|HEAD\",\"uri\":\"_ignition/health-check\"}]";
         let routes = RouteScanner::parse_laravel_artisan_json(noisy).unwrap();
         assert_eq!(routes.len(), 2);
@@ -455,7 +471,7 @@ mod tests {
             .any(|r| r.method == HttpMethod::Get && r.path == "/api/mahasiswa"));
         assert!(routes
             .iter()
-            .any(|r| r.method == HttpMethod::Post && r.path == "/api/login"));
+            .any(|r| r.method == HttpMethod::Post && r.path == "/api/upload"));
     }
 
     #[test]

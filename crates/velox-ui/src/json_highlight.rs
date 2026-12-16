@@ -17,11 +17,10 @@ pub struct JsonSpan {
 
 /// Validates and pretty-prints JSON, returning `(line, column, message)` on syntax error.
 pub fn format_json_with_line_error(raw: &str) -> Result<String, (usize, usize, String)> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if raw.trim().is_empty() {
         return Ok(String::new());
     }
-    match serde_json::from_str::<serde_json::Value>(trimmed) {
+    match serde_json::from_str::<serde_json::Value>(raw) {
         Ok(val) => serde_json::to_string_pretty(&val).map_err(|e| (1, 1, e.to_string())),
         Err(e) => Err((e.line(), e.column(), e.to_string())),
     }

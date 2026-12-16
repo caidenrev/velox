@@ -25,7 +25,8 @@ use crate::runtimes::{DownloadProgress, RuntimeKind};
 use crate::supervisor::ServiceState;
 use crate::VeloxEngine;
 
-const MAX_IPC_FRAME_BYTES: u64 = 1024 * 1024;
+const MAX_IPC_REQUEST_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_IPC_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -282,7 +283,7 @@ async fn handle_connection(
     expected_token: &str,
 ) -> Result<(), EngineError> {
     let (reader, mut writer) = stream.into_split();
-    let mut limited = BufReader::new(reader.take(MAX_IPC_FRAME_BYTES));
+    let mut limited = BufReader::new(reader.take(MAX_IPC_REQUEST_BYTES));
     let mut line = String::new();
     let read_bytes = limited.read_line(&mut line).await?;
     if read_bytes == 0 {
@@ -554,7 +555,7 @@ impl IpcClient {
         stream.write_all(&payload).await?;
         stream.flush().await?;
 
-        let mut reader = BufReader::new(stream.take(MAX_IPC_FRAME_BYTES));
+        let mut reader = BufReader::new(stream.take(MAX_IPC_RESPONSE_BYTES));
         let mut resp_line = String::new();
         reader.read_line(&mut resp_line).await?;
         if resp_line.is_empty() {

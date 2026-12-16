@@ -85,6 +85,55 @@ pub fn ApiTesterView(
     let mut is_scanning = use_signal(|| false);
     let mut last_response = use_signal(|| None::<ApiResponseSnapshot>);
 
+    const MAX_HIGHLIGHT_BYTES: usize = 200 * 1024;
+    let highlighted_spans = use_memo(move || {
+        let guard = last_response.read();
+        let Some(ref resp) = *guard else {
+            return None;
+        };
+        if !resp.is_json || resp.body_pretty.len() > MAX_HIGHLIGHT_BYTES {
+            return None;
+        }
+        Some(tokenize_json_for_highlight(&resp.body_pretty))
+    });
+
+    let load_request_into_editor = move |req: ApiRequestSpec| {
+        method.set(req.method);
+        url.set(req.url);
+        params.set(if req.query_params.is_empty() {
+            vec![KeyValueRow {
+                key: String::new(),
+                value: String::new(),
+                enabled: true,
+            }]
+        } else {
+            req.query_params
+        });
+        headers.set(if req.headers.is_empty() {
+            vec![KeyValueRow {
+                key: "Accept".into(),
+                value: "application/json".into(),
+                enabled: true,
+            }]
+        } else {
+            req.headers
+        });
+        match req.auth {
+            ApiAuth::None => auth_mode.set("none".into()),
+            ApiAuth::Bearer { token } => {
+                auth_mode.set("bearer".into());
+                bearer_token.set(token);
+            }
+            ApiAuth::Basic { username, password } => {
+                auth_mode.set("basic".into());
+                basic_user.set(username);
+                basic_pass.set(password);
+            }
+        }
+        body_json.set(req.body_json);
+        json_error.set(None);
+    };
+
     // Load collections & history on first mount
     {
         let c = client.clone();
@@ -155,7 +204,15 @@ pub fn ApiTesterView(
             return;
         }
         let body_val = body_json.read().clone();
-        if !body_val.trim().is_empty() && !matches!(*method.read(), HttpMethod::Get | HttpMethod::Head) {
+        let explicit_non_json_ct = headers.read().iter().any(|h| {
+            h.enabled
+                && h.key.trim().eq_ignore_ascii_case("content-type")
+                && !h.value.to_ascii_lowercase().contains("json")
+        });
+        if !explicit_non_json_ct
+            && !body_val.trim().is_empty()
+            && !matches!(*method.read(), HttpMethod::Get | HttpMethod::Head)
+        {
             if let Err((line, col, msg)) = format_json_with_line_error(&body_val) {
                 json_error.set(Some(format!("JSON Error di baris {line}, kolom {col}: {msg}")));
                 editor_tab.set(EditorTab::Body);
@@ -251,7 +308,10 @@ pub fn ApiTesterView(
                             class: "velox-select",
                             style: "flex: 1;",
                             value: "{selected_project_id}",
-                            onchange: move |e| selected_project_id.set(e.value()),
+                            onchange: move |e| {
+                                selected_project_id.set(e.value());
+                                routes.set(Vec::new());
+                            },
                             if projects.is_empty() {
                                 option { value: "", "Belum ada project terdaftar" }
                             } else {
@@ -346,11 +406,8 @@ pub fn ApiTesterView(
                                                                 r#type: "button",
                                                                 style: "flex:1;display:flex;align-items:center;gap:8px;border:none;background:transparent;color:inherit;cursor:pointer;text-align:left;min-width:0;",
                                                                 onclick: move |_| {
-                                                                    method.set(req_load.method);
-                                                                    url.set(req_load.url.clone());
-                                                                    params.set(req_load.query_params.clone());
-                                                                    headers.set(req_load.headers.clone());
-                                                                    body_json.set(req_load.body_json.clone());
+                                                                    let mut loader = load_request_into_editor;
+                                                                    loader(req_load.clone());
                                                                 },
                                                                 span { class: "{badge_cls}", "{req.method.as_str()}" }
                                                                 span { style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", "{req.url}" }
@@ -401,9 +458,8 @@ pub fn ApiTesterView(
                                                     r#type: "button",
                                                     class: "api-route-item",
                                                     onclick: move |_| {
-                                                        method.set(req_load.method);
-                                                        url.set(req_load.url.clone());
-                                                        body_json.set(req_load.body_json.clone());
+                                                        let mut loader = load_request_into_editor;
+                                                        loader(req_load.clone());
                                                     },
                                                     span { class: "{badge_cls}", "{item.request.method.as_str()}" }
                                                     span { style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", "{item.request.url}" }
@@ -436,6 +492,8 @@ pub fn ApiTesterView(
                                 option { value: "PUT", "PUT" }
                                 option { value: "PATCH", "PATCH" }
                                 option { value: "DELETE", "DELETE" }
+                                option { value: "HEAD", "HEAD" }
+                                option { value: "OPTIONS", "OPTIONS" }
                             }
                             input {
                                 class: "velox-input",
@@ -543,6 +601,17 @@ pub fn ApiTesterView(
                                                     }
                                                 },
                                             }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill btn-sm",
+                                                onclick: move |_| {
+                                                    let mut list = params.write();
+                                                    if idx < list.len() {
+                                                        list.remove(idx);
+                                                    }
+                                                },
+                                                IconClose { size: 11 }
+                                            }
                                         }
                                     }
                                     button {
@@ -583,6 +652,17 @@ pub fn ApiTesterView(
                                                     }
                                                 },
                                             }
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-outline-pill btn-sm",
+                                                onclick: move |_| {
+                                                    let mut list = headers.write();
+                                                    if idx < list.len() {
+                                                        list.remove(idx);
+                                                    }
+                                                },
+                                                IconClose { size: 11 }
+                                            }
                                         }
                                     }
                                     button {
@@ -612,7 +692,7 @@ pub fn ApiTesterView(
                                             label { class: "form-label", "Bearer Token" }
                                             input {
                                                 class: "velox-input",
-                                                r#type: "text",
+                                                r#type: "password",
                                                 value: "{bearer_token}",
                                                 placeholder: "eyJhbGciOi...",
                                                 oninput: move |e| bearer_token.set(e.value()),
@@ -698,8 +778,8 @@ pub fn ApiTesterView(
                             match *response_tab.read() {
                                 ResponseTab::Body => rsx! {
                                     div { class: "json-viewer",
-                                        if resp.is_json {
-                                            for (idx, span) in tokenize_json_for_highlight(&resp.body_pretty).into_iter().enumerate() {
+                                        if let Some(ref spans) = *highlighted_spans.read() {
+                                            for (idx, span) in spans.iter().enumerate() {
                                                 {
                                                     let cls = match span.kind {
                                                         JsonTokenKind::Key => "jt-key",
@@ -730,8 +810,8 @@ pub fn ApiTesterView(
                                                 }
                                             }
                                             tbody {
-                                                for (k, v) in resp.headers.iter() {
-                                                    tr { key: "{k}",
+                                                for (idx, (k, v)) in resp.headers.iter().enumerate() {
+                                                    tr { key: "{k}-{idx}",
                                                         td { class: "font-semibold", "{k}" }
                                                         td { "{v}" }
                                                     }
