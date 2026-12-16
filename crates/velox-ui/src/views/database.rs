@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use dioxus::prelude::*;
 use velox_engine::{
     analytics::format_bytes,
+    config::ThemeMode,
     db_studio::{
         erd_edge_geometry, CreateColumnDraft, DatabaseEntry, ErdSchema, RawSqlOutcome, TablePage,
         TableSummary,
@@ -28,6 +29,7 @@ enum DbWorkspaceTab {
 #[component]
 pub fn DatabaseView(
     client: IpcClient,
+    theme: ThemeMode,
     mariadb_running: bool,
     mariadb_port: u16,
     www_dir_display: String,
@@ -966,67 +968,77 @@ pub fn DatabaseView(
                                                                     }
                                                                 }
 
-                                                                // Table entity cards
+                                                                // Table entity cards (theme-aware Light & Dark)
                                                                 for tbl in schema.tables.iter() {
-                                                                    g { key: "tbl-{tbl.name}",
-                                                                        rect {
-                                                                            x: "{tbl.x}",
-                                                                            y: "{tbl.y}",
-                                                                            width: "{tbl.width}",
-                                                                            height: "{tbl.height}",
-                                                                            rx: "12",
-                                                                            fill: "#1E2025",
-                                                                            stroke: "rgba(255,255,255,0.14)",
-                                                                            stroke_width: "1",
-                                                                        }
-                                                                        rect {
-                                                                            x: "{tbl.x}",
-                                                                            y: "{tbl.y}",
-                                                                            width: "{tbl.width}",
-                                                                            height: "36",
-                                                                            rx: "12",
-                                                                            fill: "#141517",
-                                                                        }
-                                                                        text {
-                                                                            x: "{tbl.x + 12.0}",
-                                                                            y: "{tbl.y + 23.0}",
-                                                                            fill: "#FFFFFF",
-                                                                            font_size: "13",
-                                                                            font_weight: "600",
-                                                                            "{tbl.name}"
-                                                                        }
-                                                                        for (c_idx, col) in tbl.columns.iter().enumerate() {
-                                                                            {
-                                                                                let cy = tbl.y + 38.0 + (c_idx as f32) * 24.0 + 16.0;
-                                                                                let prefix = match (col.is_pk, col.is_fk) {
-                                                                                    (true, true) => "PK/FK · ",
-                                                                                    (true, false) => "PK · ",
-                                                                                    (false, true) => "FK · ",
-                                                                                    (false, false) => "",
-                                                                                };
-                                                                                let col_color = if col.is_pk {
-                                                                                    "#4ADE80"
-                                                                                } else if col.is_fk {
-                                                                                    "#FBBF24"
-                                                                                } else {
-                                                                                    "#E5E7EB"
-                                                                                };
-                                                                                rsx! {
-                                                                                    g { key: "ec-{c_idx}",
-                                                                                        text {
-                                                                                            x: "{tbl.x + 12.0}",
-                                                                                            y: "{cy}",
-                                                                                            fill: "{col_color}",
-                                                                                            font_size: "11.5",
-                                                                                            "{prefix}{col.name}"
-                                                                                        }
-                                                                                        text {
-                                                                                            x: "{tbl.x + tbl.width - 12.0}",
-                                                                                            y: "{cy}",
-                                                                                            text_anchor: "end",
-                                                                                            fill: "#9CA3AF",
-                                                                                            font_size: "10.5",
-                                                                                            "{col.data_type}"
+                                                                    {
+                                                                        let is_dark = theme == ThemeMode::Dark;
+                                                                        let card_fill = if is_dark { "#1E2025" } else { "#FFFFFF" };
+                                                                        let card_stroke = if is_dark { "rgba(255,255,255,0.14)" } else { "rgba(0,0,0,0.12)" };
+                                                                        let type_fill = if is_dark { "#9CA3AF" } else { "#6B7280" };
+                                                                        rsx! {
+                                                                            g { key: "tbl-{tbl.name}",
+                                                                                rect {
+                                                                                    x: "{tbl.x}",
+                                                                                    y: "{tbl.y}",
+                                                                                    width: "{tbl.width}",
+                                                                                    height: "{tbl.height}",
+                                                                                    rx: "12",
+                                                                                    fill: "{card_fill}",
+                                                                                    stroke: "{card_stroke}",
+                                                                                    stroke_width: "1",
+                                                                                }
+                                                                                rect {
+                                                                                    x: "{tbl.x}",
+                                                                                    y: "{tbl.y}",
+                                                                                    width: "{tbl.width}",
+                                                                                    height: "36",
+                                                                                    rx: "12",
+                                                                                    fill: "#141517",
+                                                                                }
+                                                                                text {
+                                                                                    x: "{tbl.x + 12.0}",
+                                                                                    y: "{tbl.y + 23.0}",
+                                                                                    fill: "#FFFFFF",
+                                                                                    font_size: "13",
+                                                                                    font_weight: "600",
+                                                                                    "{tbl.name}"
+                                                                                }
+                                                                                for (c_idx, col) in tbl.columns.iter().enumerate() {
+                                                                                    {
+                                                                                        let cy = tbl.y + 38.0 + (c_idx as f32) * 24.0 + 16.0;
+                                                                                        let prefix = match (col.is_pk, col.is_fk) {
+                                                                                            (true, true) => "PK/FK · ",
+                                                                                            (true, false) => "PK · ",
+                                                                                            (false, true) => "FK · ",
+                                                                                            (false, false) => "",
+                                                                                        };
+                                                                                        let col_color = if col.is_pk {
+                                                                                            if is_dark { "#4ADE80" } else { "#15803D" }
+                                                                                        } else if col.is_fk {
+                                                                                            if is_dark { "#FBBF24" } else { "#B45309" }
+                                                                                        } else if is_dark {
+                                                                                            "#E5E7EB"
+                                                                                        } else {
+                                                                                            "#141517"
+                                                                                        };
+                                                                                        rsx! {
+                                                                                            g { key: "ec-{c_idx}",
+                                                                                                text {
+                                                                                                    x: "{tbl.x + 12.0}",
+                                                                                                    y: "{cy}",
+                                                                                                    fill: "{col_color}",
+                                                                                                    font_size: "11.5",
+                                                                                                    "{prefix}{col.name}"
+                                                                                                }
+                                                                                                text {
+                                                                                                    x: "{tbl.x + tbl.width - 12.0}",
+                                                                                                    y: "{cy}",
+                                                                                                    text_anchor: "end",
+                                                                                                    fill: "{type_fill}",
+                                                                                                    font_size: "10.5",
+                                                                                                    "{col.data_type}"
+                                                                                                }
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }

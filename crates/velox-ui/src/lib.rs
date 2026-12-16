@@ -707,6 +707,7 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                     ActiveTab::Database => rsx! {
                         DatabaseView {
                             client: client.clone(),
+                            theme: snap.settings.theme,
                             mariadb_running: maria_running,
                             mariadb_port: snap.settings.mariadb_port,
                             www_dir_display: snap.www_dir.display().to_string(),
@@ -1092,6 +1093,7 @@ mod tests {
             rsx! {
                 DatabaseView {
                     client: IpcClient::new(54321, "test-token".into()),
+                    theme: ThemeMode::Light,
                     mariadb_running: true,
                     mariadb_port: 3308,
                     www_dir_display: "C:\\velox\\www".to_string(),

@@ -50,12 +50,14 @@ html, body {
 .velox-shell {
   position: relative;
   min-height: 100vh;
+  color-scheme: light;
   background-color: #F3F4F2;
   color: #141517;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 .velox-shell[data-theme="dark"] {
+  color-scheme: dark;
   background-color: #111214;
   color: #F4F5F6;
 }
@@ -697,9 +699,10 @@ html, body {
   margin-top: 14px;
   padding: 11px 16px;
   border-radius: 14px;
-  background-color: #16171A;
-  color: #FFFFFF;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: #FFFFFF;
+  color: #141517;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
   font-size: 12.5px;
   display: flex;
   align-items: center;
@@ -708,6 +711,9 @@ html, body {
 }
 .velox-shell[data-theme="dark"] .notice-banner {
   background-color: #22252B;
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
 }
 
 .drawer-backdrop {
@@ -1043,10 +1049,21 @@ html, body {
   box-shadow: 0 0 0 2px rgba(20, 21, 23, 0.08);
 }
 
+.velox-input:disabled {
+  background-color: #ECEEEB;
+  color: #5C6068;
+  cursor: not-allowed;
+}
+
 .velox-shell[data-theme="dark"] .velox-input {
   background-color: #111214;
   border-color: rgba(255, 255, 255, 0.14);
   color: #FFFFFF;
+}
+
+.velox-shell[data-theme="dark"] .velox-input:disabled {
+  background-color: #181A1F;
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .velox-shell[data-theme="dark"] .velox-input:focus {
@@ -1402,9 +1419,9 @@ html, body {
   overflow: auto;
   padding: 14px 16px;
   border-radius: 14px;
-  background-color: #111214;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  color: #E5E7EB;
+  background-color: #F7F8F6;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  color: #141517;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12px;
   line-height: 1.6;
@@ -1412,12 +1429,25 @@ html, body {
   word-break: break-word;
 }
 
-.jt-key { color: #93C5FD; }
-.jt-str { color: #86EFAC; }
-.jt-num { color: #FCD34D; }
-.jt-bool { color: #F9A8D4; }
-.jt-null { color: #9CA3AF; }
-.jt-punct { color: #9CA3AF; }
+.velox-shell[data-theme="dark"] .json-viewer {
+  background-color: #111214;
+  border-color: rgba(255, 255, 255, 0.07);
+  color: #E5E7EB;
+}
+
+.jt-key { color: #1D4ED8; }
+.jt-str { color: #15803D; }
+.jt-num { color: #B45309; }
+.jt-bool { color: #BE185D; }
+.jt-null { color: #6B7280; }
+.jt-punct { color: #6B7280; }
+
+.velox-shell[data-theme="dark"] .jt-key { color: #93C5FD; }
+.velox-shell[data-theme="dark"] .jt-str { color: #86EFAC; }
+.velox-shell[data-theme="dark"] .jt-num { color: #FCD34D; }
+.velox-shell[data-theme="dark"] .jt-bool { color: #F9A8D4; }
+.velox-shell[data-theme="dark"] .jt-null { color: #9CA3AF; }
+.velox-shell[data-theme="dark"] .jt-punct { color: #9CA3AF; }
 
 /* Sprint 4: Supabase / phpMyAdmin Local Database Studio & Auto-ERD */
 .velox-shell:has(.velox-main-locked) {
@@ -1627,8 +1657,8 @@ html, body {
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  background-color: #141517;
-  color: #E5E7EB;
+  background-color: #F7F8F6;
+  color: #141517;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12px;
   line-height: 1.55;
@@ -1638,5 +1668,6 @@ html, body {
 
 .velox-shell[data-theme="dark"] .sql-preview-box {
   background-color: #0E0F11;
+  color: #E5E7EB;
   border-color: rgba(255, 255, 255, 0.08);
 }
