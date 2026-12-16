@@ -9,7 +9,9 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use dioxus::desktop::{Config as DesktopConfig, LogicalSize, WindowBuilder};
+use dioxus::desktop::{
+    tao::window::Icon as WindowIcon, Config as DesktopConfig, LogicalSize, WindowBuilder,
+};
 use dioxus::prelude::*;
 use single_instance::{AcquireOutcome, SingleInstanceGuard};
 use tray_icon::{
@@ -116,15 +118,25 @@ fn run_studio_window_process(paths: &VeloxPaths) -> Result<(), EngineError> {
         initial_snapshot,
     });
 
-    let window = WindowBuilder::new()
+    let rgba = include_bytes!("../../../assets/brand/velox-tray-32.rgba").to_vec();
+    let win_icon = WindowIcon::from_rgba(rgba.clone(), 32, 32).ok();
+    let cfg_icon = WindowIcon::from_rgba(rgba, 32, 32).ok();
+
+    let mut window = WindowBuilder::new()
         .with_title("Velox Control Panel")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(900.0, 620.0));
+    if let Some(icon) = win_icon {
+        window = window.with_window_icon(Some(icon));
+    }
 
-    let cfg = DesktopConfig::new()
+    let mut cfg = DesktopConfig::new()
         .with_window(window)
         .with_menu(None)
         .with_disable_context_menu(false);
+    if let Some(icon) = cfg_icon {
+        cfg = cfg.with_icon(icon);
+    }
 
     dioxus::LaunchBuilder::desktop()
         .with_cfg(cfg)
