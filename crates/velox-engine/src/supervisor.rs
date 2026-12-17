@@ -200,7 +200,15 @@ impl JobSupervisor {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    hub.push(LogEntry::now(src.clone(), true, line));
+                    let is_err = if matches!(src, ServiceId::MariaDb) {
+                        let lower = line.to_ascii_lowercase();
+                        lower.contains("[error]")
+                            || lower.contains("fatal")
+                            || lower.contains("aborting")
+                    } else {
+                        true
+                    };
+                    hub.push(LogEntry::now(src.clone(), is_err, line));
                 }
             })
         });
