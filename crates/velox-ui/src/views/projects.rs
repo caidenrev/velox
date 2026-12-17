@@ -378,8 +378,8 @@ pub fn ProjectsView(
                 }
             }
 
-            // Live Project Terminal (pantau instalasi Laravel/Next.js/React & jalankan perintah custom)
-            section { class: "bento-card mt-4",
+            // Live Project Terminal (tanpa bungkus bento-card, langsung rapi di bawah Kanban)
+            section { class: "project-term-section mt-5",
                 div { class: "section-header-inline",
                     div { class: "service-title-line",
                         IconTerminal { size: 15 }
