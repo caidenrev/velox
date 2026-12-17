@@ -1133,8 +1133,18 @@ impl VeloxEngine {
         }
 
         let domain = format!("{slug}.test");
-        let rec = self.add_project(dest, Some(domain), Some(db_name), true)?;
+        let rec = self.add_project(dest.clone(), Some(domain), Some(db_name), true)?;
         let _ = self.refresh_analytics();
+
+        // Auto-migrate fresh Laravel database when MySQL is active so `sessions` table is ready immediately
+        if req.template == project_creator::ProjectTemplate::Laravel
+            && req.create_database
+            && self.supervisor.is_service_active(&ServiceId::MariaDb)
+        {
+            let _ = self
+                .run_project_command(dest, "php artisan migrate --force".into())
+                .await;
+        }
         Ok(rec)
     }
 

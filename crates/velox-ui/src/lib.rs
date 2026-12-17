@@ -1357,11 +1357,11 @@ mod tests {
         assert!(html.contains("Running / Awake"));
         assert!(html.contains("Sleeping (On-Demand)"));
         assert!(html.contains("Stopped"));
-        assert!(html.contains("https://kampus.test"));
-        assert!(html.contains("https://portfolio.test"));
+        assert!(html.contains("http://localhost:3000"));
+        assert!(html.contains("http://127.0.0.1:8000"));
         assert!(html.contains("Trust HTTPS &amp; Sync hosts"));
-        assert!(html.contains(":4100"));
-        assert!(html.contains("FastCGI"));
+        assert!(html.contains(":3000"));
+        assert!(html.contains(":8000"));
         assert!(html.contains("+ Create New Project"));
         assert!(html.contains("Share URL"));
         for forbidden in ["🗄", "🌐", "📁", "💻", "🩺", "📦", "⬇", "▶", "■"] {

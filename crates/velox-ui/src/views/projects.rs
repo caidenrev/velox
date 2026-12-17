@@ -642,7 +642,17 @@ fn ProjectCard(
     let mut cmd_edit_open = use_signal(|| false);
     let mut cmd_draft = use_signal(|| default_cmd.clone());
 
-    let url = format!("https://{}", project.domain);
+    let url = match project.stack {
+        ProjectStack::Laravel => "http://127.0.0.1:8000".to_string(),
+        ProjectStack::NextJs => "http://localhost:3000".to_string(),
+        ProjectStack::ReactVite => "http://localhost:5173".to_string(),
+        ProjectStack::NodeCustom => {
+            let p = project.internal_port.unwrap_or(3000);
+            format!("http://localhost:{p}")
+        }
+        ProjectStack::PlainPhp => format!("https://{}", project.domain),
+    };
+    let url_display = url.clone();
     let url_open = url.clone();
     let root_for_play = project.root_path.display().to_string();
     let root_for_custom = project.root_path.display().to_string();
@@ -660,9 +670,15 @@ fn ProjectCard(
     let is_running = matches!(state, ProjectRunState::Running { .. });
     let is_waking = matches!(state, ProjectRunState::Waking);
 
-    let port_label = match project.internal_port {
-        Some(p) => format!(":{p}"),
-        None => "FastCGI".to_string(),
+    let port_label = match project.stack {
+        ProjectStack::Laravel => ":8000".to_string(),
+        ProjectStack::NextJs => ":3000".to_string(),
+        ProjectStack::ReactVite => ":5173".to_string(),
+        ProjectStack::NodeCustom => match project.internal_port {
+            Some(p) => format!(":{p}"),
+            None => ":3000".to_string(),
+        },
+        ProjectStack::PlainPhp => "FastCGI".to_string(),
     };
 
     rsx! {
@@ -680,7 +696,7 @@ fn ProjectCard(
                     style: "margin-top: 4px;",
                     onclick: move |_| on_open_url.call(url.clone()),
                     IconGlobe { size: 13 }
-                    span { "https://{project.domain}" }
+                    span { "{url_display}" }
                     IconExternalLink { size: 12 }
                 }
                 div { class: "muted-text text-xs", style: "display:flex;align-items:center;gap:5px;margin-top:4px;",
