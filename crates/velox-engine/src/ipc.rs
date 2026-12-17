@@ -64,6 +64,7 @@ pub struct EngineSnapshot {
     pub hosts_synced: bool,
     pub php_versions: Vec<PhpVersionSlot>,
     pub active_tunnels: HashMap<String, TunnelInfo>,
+    pub terminal_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,6 +173,15 @@ pub enum IpcRequest {
         dest_path: PathBuf,
     },
     CreateNewProject(CreateProjectRequest),
+    RunProjectCommand {
+        cwd: PathBuf,
+        command: String,
+    },
+    StopProjectCommand,
+    SetProjectDevCommand {
+        project_id: String,
+        command: String,
+    },
     StartProjectTunnel(String),
     StopProjectTunnel(String),
     InstallPhpVersion(String),
@@ -325,6 +335,7 @@ pub fn capture_snapshot(engine: &VeloxEngine) -> EngineSnapshot {
         hosts_synced,
         php_versions: engine.php_versions(),
         active_tunnels: engine.tunnels.active_tunnels(),
+        terminal_running: engine.is_terminal_running(),
     }
 }
 
@@ -355,6 +366,7 @@ async fn capture_snapshot_async(engine: Arc<VeloxEngine>) -> EngineSnapshot {
             hosts_synced: true,
             php_versions: Vec::new(),
             active_tunnels: HashMap::new(),
+            terminal_running: false,
         })
 }
 
@@ -774,8 +786,37 @@ async fn dispatch_request(engine: Arc<VeloxEngine>, request: IpcRequest) -> IpcR
                 Err(e) => IpcResponse::Error(e.to_string()),
             }
         }
-        IpcRequest::CreateNewProject(req) => match engine.create_new_project(req).await {
-            Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+        IpcRequest::CreateNewProject(req) => {
+            if let Err(e) = crate::project_creator::validate_project_slug(&req.name) {
+                return IpcResponse::Error(e.to_string());
+            }
+            let eng = engine.clone();
+            tokio::spawn(async move {
+                if let Err(e) = eng.create_new_project(req).await {
+                    eng.log_hub.push(LogEntry::now(
+                        ServiceId::Project("terminal".into()),
+                        true,
+                        format!("Pembuatan project gagal: {e}"),
+                    ));
+                }
+            });
+            IpcResponse::Ack
+        }
+        IpcRequest::RunProjectCommand { cwd, command } => {
+            match engine.run_project_command(cwd, command).await {
+                Ok(_) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
+                Err(e) => IpcResponse::Error(e.to_string()),
+            }
+        }
+        IpcRequest::StopProjectCommand => {
+            engine.stop_project_command().await;
+            IpcResponse::Snapshot(capture_snapshot_async(engine).await)
+        }
+        IpcRequest::SetProjectDevCommand {
+            project_id,
+            command,
+        } => match engine.set_project_dev_command(&project_id, command) {
+            Ok(()) => IpcResponse::Snapshot(capture_snapshot_async(engine).await),
             Err(e) => IpcResponse::Error(e.to_string()),
         },
         IpcRequest::StartProjectTunnel(id) => match engine.start_project_tunnel(&id).await {

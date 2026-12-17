@@ -1,16 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::error::EngineError;
 use crate::log_hub::{LogEntry, LogHub, ServiceId};
 
-const SCAFFOLD_TIMEOUT: Duration = Duration::from_secs(300);
+const SCAFFOLD_TIMEOUT: Duration = Duration::from_secs(1200); // 20 menit untuk koneksi lambat Laravel/Next.js
 
 const WINDOWS_RESERVED_NAMES: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
@@ -172,7 +174,7 @@ impl ProjectCreator {
         php_bin_dir: &Path,
         mariadb_port: u16,
         req: &CreateProjectRequest,
-        log_hub: &LogHub,
+        log_hub: &Arc<LogHub>,
     ) -> Result<(String, PathBuf), EngineError> {
         let slug = validate_project_slug(&req.name)?;
         fs::create_dir_all(www_dir)?;
@@ -205,9 +207,9 @@ impl ProjectCreator {
         }
 
         log_hub.push(LogEntry::now(
-            ServiceId::Velox,
+            ServiceId::Project("terminal".into()),
             false,
-            format!("Membuat project {} ({})...", slug, req.template.label()),
+            format!("$ Membuat project {} ({})...", slug, req.template.label()),
         ));
 
         match req.template {
@@ -219,7 +221,15 @@ impl ProjectCreator {
                     www_dir,
                     php_bin_dir,
                     "cmd.exe",
-                    &["/C", "composer", "create-project", "laravel/laravel", &slug],
+                    &[
+                        "/C",
+                        "composer",
+                        "create-project",
+                        "laravel/laravel",
+                        &slug,
+                        "--no-interaction",
+                        "--prefer-dist",
+                    ],
                     "Composer tidak ditemukan di PATH. Install Composer dulu (getcomposer.org) untuk generate Laravel.",
                     log_hub,
                 )
@@ -266,11 +276,27 @@ impl ProjectCreator {
                     log_hub,
                 )
                 .await?;
+                if dest.is_dir() {
+                    log_hub.push(LogEntry::now(
+                        ServiceId::Project("terminal".into()),
+                        false,
+                        format!("$ npm install (di {})...", dest.display()),
+                    ));
+                    Self::run_scaffold_cmd(
+                        &dest,
+                        php_bin_dir,
+                        "cmd.exe",
+                        &["/C", "npm", "install", "--no-audit", "--no-fund"],
+                        "npm tidak ditemukan di PATH.",
+                        log_hub,
+                    )
+                    .await?;
+                }
             }
         }
 
         log_hub.push(LogEntry::now(
-            ServiceId::Velox,
+            ServiceId::Project("terminal".into()),
             false,
             format!("Project `{slug}` selesai dibuat di {}", dest.display()),
         ));
@@ -283,7 +309,7 @@ impl ProjectCreator {
         program: &str,
         args: &[&str],
         missing_hint: &str,
-        log_hub: &LogHub,
+        log_hub: &Arc<LogHub>,
     ) -> Result<(), EngineError> {
         let mut cmd = Command::new(program);
         cmd.current_dir(cwd)
@@ -292,6 +318,9 @@ impl ProjectCreator {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .env("COMPOSER_NO_INTERACTION", "1")
+            .env("CI", "true")
+            .env("npm_config_yes", "true")
             .args(args);
 
         if php_bin_dir.is_dir() {
@@ -299,25 +328,89 @@ impl ProjectCreator {
             cmd.env("PATH", format!("{};{cur_path}", php_bin_dir.display()));
         }
 
-        let output = tokio::time::timeout(SCAFFOLD_TIMEOUT, cmd.output())
-            .await
-            .map_err(|_| {
-                EngineError::Runtime("Pembuatan project timeout (>5 menit).".into())
-            })??;
+        let mut child = cmd.spawn().map_err(|e| {
+            EngineError::Runtime(format!("Gagal menjalankan `{program}`: {e}"))
+        })?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let combined = if !stderr.is_empty() { stderr } else { stdout };
-            if !combined.is_empty() {
-                log_hub.push(LogEntry::now(ServiceId::Velox, true, combined.clone()));
+        let stdout_task = child.stdout.take().map(|out| {
+            let hub = Arc::clone(log_hub);
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(out).lines();
+                let mut tail = String::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        tail = trimmed.to_string();
+                        hub.push(LogEntry::now(
+                            ServiceId::Project("terminal".into()),
+                            false,
+                            trimmed.to_string(),
+                        ));
+                    }
+                }
+                tail
+            })
+        });
+
+        let stderr_task = child.stderr.take().map(|err| {
+            let hub = Arc::clone(log_hub);
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                let mut tail = String::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        tail = trimmed.to_string();
+                        let lower = trimmed.to_ascii_lowercase();
+                        let is_real_err = lower.contains("error")
+                            || lower.contains("not recognized")
+                            || lower.contains("tidak dikenali")
+                            || lower.contains("failed");
+                        hub.push(LogEntry::now(
+                            ServiceId::Project("terminal".into()),
+                            is_real_err,
+                            trimmed.to_string(),
+                        ));
+                    }
+                }
+                tail
+            })
+        });
+
+        let status = match tokio::time::timeout(SCAFFOLD_TIMEOUT, child.wait()).await {
+            Ok(res) => res?,
+            Err(_) => {
+                let _ = child.kill().await;
+                return Err(EngineError::Runtime(
+                    "Pembuatan project timeout (>20 menit). Coba jalankan manual di Project Terminal di bawah."
+                        .into(),
+                ));
             }
+        };
+
+        let out_tail = match stdout_task {
+            Some(t) => t.await.unwrap_or_default(),
+            None => String::new(),
+        };
+        let err_tail = match stderr_task {
+            Some(t) => t.await.unwrap_or_default(),
+            None => String::new(),
+        };
+
+        if !status.success() {
+            let combined = format!("{err_tail} {out_tail}").to_ascii_lowercase();
             if combined.contains("not recognized") || combined.contains("tidak dikenali") {
                 return Err(EngineError::Runtime(missing_hint.into()));
             }
+            let detail = if !err_tail.is_empty() {
+                err_tail
+            } else if !out_tail.is_empty() {
+                out_tail
+            } else {
+                format!("Exit code: {status}")
+            };
             return Err(EngineError::Runtime(format!(
-                "Gagal membuat project (cek Live Console Log): {}",
-                combined.lines().last().unwrap_or("unknown error")
+                "Gagal membuat project (cek Project Terminal): {detail}"
             )));
         }
         Ok(())

@@ -1009,6 +1009,100 @@ impl VeloxEngine {
         Ok(())
     }
 
+    pub fn is_terminal_running(&self) -> bool {
+        self.supervisor
+            .is_service_active(&ServiceId::Project("terminal".into()))
+    }
+
+    pub async fn run_project_command(
+        &self,
+        cwd: PathBuf,
+        command: String,
+    ) -> Result<u32, EngineError> {
+        let trimmed = command.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(EngineError::Runtime(
+                "Perintah terminal tidak boleh kosong.".into(),
+            ));
+        }
+        let work_dir = if cwd.is_dir() {
+            cwd
+        } else {
+            self.effective_www_dir()
+        };
+        let _ = std::fs::create_dir_all(&work_dir);
+
+        let term_id = ServiceId::Project("terminal".into());
+        if self.supervisor.is_service_active(&term_id) {
+            let _ = self
+                .supervisor
+                .stop_service(&term_id, Duration::from_secs(2))
+                .await;
+        }
+
+        let php_dir = self.active_php_dir();
+        let maria_bin = self.paths.bin_mariadb.join("bin");
+        let cur_path = std::env::var("PATH").unwrap_or_default();
+        let mut path_parts = Vec::new();
+        if php_dir.is_dir() {
+            path_parts.push(php_dir.display().to_string());
+        }
+        if maria_bin.is_dir() {
+            path_parts.push(maria_bin.display().to_string());
+        }
+        path_parts.push(cur_path);
+
+        self.log_hub.push(LogEntry::now(
+            term_id.clone(),
+            false,
+            format!("$ {}  [{}]", trimmed, work_dir.display()),
+        ));
+
+        let mut cmd = tokio::process::Command::new("cmd.exe");
+        cmd.current_dir(&work_dir)
+            .args(["/C", &trimmed])
+            .env("PATH", path_parts.join(";"))
+            .env("COMPOSER_NO_INTERACTION", "1")
+            .env("CI", "true")
+            .env("npm_config_yes", "true");
+        self.supervisor.spawn_managed(term_id, cmd).await
+    }
+
+    pub async fn stop_project_command(&self) {
+        let term_id = ServiceId::Project("terminal".into());
+        let _ = self
+            .supervisor
+            .stop_service(&term_id, Duration::from_secs(2))
+            .await;
+        self.log_hub.push(LogEntry::now(
+            term_id,
+            false,
+            "Proses terminal dihentikan.".into(),
+        ));
+    }
+
+    pub fn set_project_dev_command(
+        &self,
+        project_id: &str,
+        command: String,
+    ) -> Result<(), EngineError> {
+        let trimmed = command.trim().to_string();
+        let mut guard = self
+            .projects
+            .write()
+            .map_err(|_| EngineError::Runtime("Gagal mengunci daftar project".into()))?;
+        let Some(rec) = guard.iter_mut().find(|p| p.id == project_id) else {
+            return Err(EngineError::Runtime("Project tidak ditemukan.".into()));
+        };
+        rec.dev_command = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        ProjectStore::save_atomic(&self.paths.config_dir, &guard)?;
+        Ok(())
+    }
+
     pub async fn create_new_project(
         &self,
         req: CreateProjectRequest,

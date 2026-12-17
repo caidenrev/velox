@@ -2,13 +2,15 @@ use std::collections::HashMap;
 
 use dioxus::prelude::*;
 use velox_engine::{
+    log_hub::{format_local_hms, LogEntry, ServiceId},
     project_creator::{CreateProjectRequest, ProjectTemplate},
-    projects::{ProjectRecord, ProjectRunState},
+    projects::{ProjectRecord, ProjectRunState, ProjectStack},
     tunnel::TunnelInfo,
 };
 
 use crate::icons::{
     IconExternalLink, IconFolder, IconGlobe, IconPlay, IconRefresh, IconSliders, IconStop,
+    IconTerminal,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +32,15 @@ pub struct AddProjectPayload {
 pub fn ProjectsView(
     projects: Vec<(ProjectRecord, ProjectRunState)>,
     active_tunnels: HashMap<String, TunnelInfo>,
+    recent_logs: Vec<LogEntry>,
+    terminal_running: bool,
     www_dir_display: String,
     hosts_synced: bool,
     on_add_project: EventHandler<AddProjectPayload>,
     on_create_project: EventHandler<CreateProjectRequest>,
+    on_run_command: EventHandler<(String, String)>,
+    on_stop_command: EventHandler<()>,
+    on_set_dev_command: EventHandler<(String, String)>,
     on_start_tunnel: EventHandler<String>,
     on_stop_tunnel: EventHandler<String>,
     on_scan_www: EventHandler<()>,
@@ -56,6 +63,17 @@ pub fn ProjectsView(
     let mut domain_input = use_signal(String::new);
     let mut db_input = use_signal(String::new);
     let mut sync_env_checked = use_signal(|| true);
+    let mut term_cwd = use_signal(|| www_dir_display.clone());
+    let mut term_cmd = use_signal(String::new);
+
+    let all_projects_for_cwd: Vec<(String, String)> = projects
+        .iter()
+        .map(|(p, _)| (p.name.clone(), p.root_path.display().to_string()))
+        .collect();
+    let term_logs: Vec<LogEntry> = recent_logs
+        .into_iter()
+        .filter(|l| matches!(l.source, ServiceId::Project(_) | ServiceId::Velox))
+        .collect();
 
     let all_count = projects.len();
     let filtered: Vec<(ProjectRecord, ProjectRunState)> = projects
@@ -259,6 +277,8 @@ pub fn ProjectsView(
                                         tunnel,
                                         on_open_url,
                                         on_open_api,
+                                        on_run_command,
+                                        on_set_dev_command,
                                         on_start_tunnel,
                                         on_stop_tunnel,
                                         on_sync_env,
@@ -299,6 +319,8 @@ pub fn ProjectsView(
                                         tunnel,
                                         on_open_url,
                                         on_open_api,
+                                        on_run_command,
+                                        on_set_dev_command,
                                         on_start_tunnel,
                                         on_stop_tunnel,
                                         on_sync_env,
@@ -339,6 +361,8 @@ pub fn ProjectsView(
                                         tunnel,
                                         on_open_url,
                                         on_open_api,
+                                        on_run_command,
+                                        on_set_dev_command,
                                         on_start_tunnel,
                                         on_stop_tunnel,
                                         on_sync_env,
@@ -350,6 +374,146 @@ pub fn ProjectsView(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Live Project Terminal (pantau instalasi Laravel/Next.js/React & jalankan perintah custom)
+            section { class: "bento-card mt-4",
+                div { class: "section-header-inline",
+                    div { class: "service-title-line",
+                        IconTerminal { size: 15 }
+                        span { class: "font-semibold text-sm", "Project Live Terminal" }
+                        if terminal_running {
+                            span { class: "badge-green",
+                                span { class: "status-dot status-dot-green", style: "margin-right:6px;" }
+                                "Running"
+                            }
+                        } else {
+                            span { class: "port-chip", "Ready" }
+                        }
+                    }
+
+                    div { class: "row-actions",
+                        select {
+                            class: "velox-select erd-fk-select",
+                            aria_label: "Folder kerja terminal",
+                            value: "{term_cwd}",
+                            onchange: move |e| term_cwd.set(e.value()),
+                            option { value: "{www_dir_display}", "www ({www_dir_display})" }
+                            for (pname, ppath) in all_projects_for_cwd.iter() {
+                                option { key: "cwd-{pname}", value: "{ppath}", "{pname}" }
+                            }
+                        }
+                        if terminal_running {
+                            button {
+                                r#type: "button",
+                                class: "btn-danger-pill btn-sm",
+                                onclick: move |_| on_stop_command.call(()),
+                                IconStop { size: 11 }
+                                span { "Stop" }
+                            }
+                        }
+                    }
+                }
+
+                div { class: "snippet-strip mt-3",
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| term_cmd.set("composer create-project laravel/laravel my-laravel --no-interaction".into()),
+                        "Laravel"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| term_cmd.set("npx --yes create-next-app@latest my-next --ts --tailwind --app --use-npm --yes".into()),
+                        "Next.js"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| term_cmd.set("npx --yes create-vite@latest my-react --template react".into()),
+                        "React + Vite"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| term_cmd.set("php artisan serve --host=127.0.0.1 --port=8000".into()),
+                        "php artisan serve"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-outline-pill btn-sm",
+                        onclick: move |_| term_cmd.set("npm run dev".into()),
+                        "npm run dev"
+                    }
+                }
+
+                div { class: "console-stream project-term-stream mt-3",
+                    if term_logs.is_empty() {
+                        div { class: "muted-text text-xs",
+                            "Output instalasi Laravel / Next.js / React, php artisan serve, npm run dev, atau perintah manual akan tampil live di sini."
+                        }
+                    } else {
+                        for (idx, line) in term_logs.iter().enumerate() {
+                            {
+                                let ts = format_local_hms(line.timestamp_ms);
+                                let tag = match &line.source {
+                                    ServiceId::Project(name) => name.as_str(),
+                                    ServiceId::Velox => "Velox",
+                                    ServiceId::Proxy => "Web",
+                                    ServiceId::MariaDb => "MySQL",
+                                    ServiceId::PhpFastCgi => "PHP",
+                                };
+                                rsx! {
+                                    div { key: "ptlog-{idx}", class: "console-line",
+                                        span { class: "console-ts", "{ts}" }
+                                        span { class: if line.is_stderr { "console-tag-err" } else { "console-tag" },
+                                            "[{tag}]"
+                                        }
+                                        span { class: if line.is_stderr { "console-msg-err" } else { "console-msg" },
+                                            "{line.line}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                div { class: "project-term-input-row mt-3",
+                    span { class: "project-term-prompt", "$" }
+                    input {
+                        class: "velox-input",
+                        r#type: "text",
+                        value: "{term_cmd}",
+                        placeholder: "Ketik perintah manual (misal: composer install, npm install, php artisan serve, npm run dev)...",
+                        oninput: move |e| term_cmd.set(e.value()),
+                        onkeydown: move |e| {
+                            if e.key() == Key::Enter {
+                                let cmd = term_cmd.read().trim().to_string();
+                                if !cmd.is_empty() {
+                                    let cwd = term_cwd.read().clone();
+                                    on_run_command.call((cwd, cmd));
+                                    term_cmd.set(String::new());
+                                }
+                            }
+                        },
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn-primary-pill btn-sm",
+                        onclick: move |_| {
+                            let cmd = term_cmd.read().trim().to_string();
+                            if !cmd.is_empty() {
+                                let cwd = term_cwd.read().clone();
+                                on_run_command.call((cwd, cmd));
+                                term_cmd.set(String::new());
+                            }
+                        },
+                        IconPlay { size: 11 }
+                        span { "Run" }
                     }
                 }
             }
@@ -451,6 +615,8 @@ fn ProjectCard(
     tunnel: Option<TunnelInfo>,
     on_open_url: EventHandler<String>,
     on_open_api: EventHandler<String>,
+    on_run_command: EventHandler<(String, String)>,
+    on_set_dev_command: EventHandler<(String, String)>,
     on_start_tunnel: EventHandler<String>,
     on_stop_tunnel: EventHandler<String>,
     on_sync_env: EventHandler<String>,
@@ -459,8 +625,29 @@ fn ProjectCard(
     on_stop_project: EventHandler<String>,
     on_remove_project: EventHandler<String>,
 ) -> Element {
+    let default_cmd = match project.stack {
+        ProjectStack::Laravel => project
+            .dev_command
+            .clone()
+            .unwrap_or_else(|| "php artisan serve --host=127.0.0.1 --port=8000".into()),
+        ProjectStack::NextJs | ProjectStack::ReactVite | ProjectStack::NodeCustom => project
+            .dev_command
+            .clone()
+            .unwrap_or_else(|| "npm run dev".into()),
+        ProjectStack::PlainPhp => project
+            .dev_command
+            .clone()
+            .unwrap_or_else(|| "php -S 127.0.0.1:8000".into()),
+    };
+    let mut cmd_edit_open = use_signal(|| false);
+    let mut cmd_draft = use_signal(|| default_cmd.clone());
+
     let url = format!("https://{}", project.domain);
     let url_open = url.clone();
+    let root_for_play = project.root_path.display().to_string();
+    let root_for_custom = project.root_path.display().to_string();
+    let play_cmd_run = default_cmd.clone();
+    let id_for_cmd = project.id.clone();
     let id_api = project.id.clone();
     let id_tunnel_start = project.id.clone();
     let id_tunnel_stop = project.id.clone();
@@ -555,7 +742,24 @@ fn ProjectCard(
                     IconSliders { size: 12 }
                     span { ".env Sync" }
                 }
-                if project.stack.is_js_runtime() {
+                if project.stack == ProjectStack::Laravel {
+                    button {
+                        r#type: "button",
+                        class: "btn-primary-pill btn-sm",
+                        title: "{play_cmd_run}",
+                        onclick: move |_| on_run_command.call((root_for_play.clone(), play_cmd_run.clone())),
+                        IconPlay { size: 11 }
+                        span { "artisan serve" }
+                    }
+                } else if project.stack.is_js_runtime() {
+                    button {
+                        r#type: "button",
+                        class: "btn-primary-pill btn-sm",
+                        title: "{play_cmd_run}",
+                        onclick: move |_| on_run_command.call((root_for_play.clone(), play_cmd_run.clone())),
+                        IconPlay { size: 11 }
+                        span { "npm run dev" }
+                    }
                     if is_running || is_waking {
                         button {
                             r#type: "button",
@@ -573,10 +777,9 @@ fn ProjectCard(
                     } else {
                         button {
                             r#type: "button",
-                            class: "btn-primary-pill btn-sm",
+                            class: "btn-outline-pill btn-sm",
                             onclick: move |_| on_wake_project.call(id_wake.clone()),
-                            IconPlay { size: 11 }
-                            span { "Wake" }
+                            "Wake Proxy"
                         }
                     }
                 } else if !is_running {
@@ -591,8 +794,53 @@ fn ProjectCard(
                 button {
                     r#type: "button",
                     class: "btn-outline-pill btn-sm",
+                    title: "Atur perintah Play custom",
+                    onclick: move |_| {
+                        let cur = *cmd_edit_open.read();
+                        cmd_edit_open.set(!cur);
+                    },
+                    IconTerminal { size: 11 }
+                    span { "Cmd" }
+                }
+                button {
+                    r#type: "button",
+                    class: "btn-outline-pill btn-sm",
                     onclick: move |_| on_remove_project.call(id_rm.clone()),
                     "Hapus"
+                }
+            }
+
+            if *cmd_edit_open.read() {
+                div { class: "project-custom-cmd-box mt-3",
+                    input {
+                        class: "velox-input",
+                        r#type: "text",
+                        value: "{cmd_draft}",
+                        placeholder: "php artisan serve / npm run dev / yarn dev",
+                        oninput: move |e| cmd_draft.set(e.value()),
+                    }
+                    div { class: "row-actions mt-2",
+                        button {
+                            r#type: "button",
+                            class: "btn-primary-pill btn-sm",
+                            onclick: move |_| {
+                                let c = cmd_draft.read().trim().to_string();
+                                if !c.is_empty() {
+                                    on_set_dev_command.call((id_for_cmd.clone(), c.clone()));
+                                    on_run_command.call((root_for_custom.clone(), c));
+                                    cmd_edit_open.set(false);
+                                }
+                            },
+                            IconPlay { size: 11 }
+                            span { "Simpan & Jalankan" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "btn-outline-pill btn-sm",
+                            onclick: move |_| cmd_edit_open.set(false),
+                            "Tutup"
+                        }
+                    }
                 }
             }
         }

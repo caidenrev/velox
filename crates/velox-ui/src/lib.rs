@@ -731,19 +731,64 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
     let client_create_proj = client.clone();
     let trigger_create_project = move |req: velox_engine::project_creator::CreateProjectRequest| {
         let c = client_create_proj.clone();
+        let proj_name = req.name.clone();
+        let tpl_label = req.template.label();
         status_banner.set(Some(format!(
-            "Sedang membuat project `{}` ({})...",
-            req.name,
-            req.template.label()
+            "Memulai instalasi project `{proj_name}` ({tpl_label}) — pantau progress live di Project Terminal di bawah."
         )));
         spawn(async move {
             match c.call(IpcRequest::CreateNewProject(req)).await {
+                Ok(IpcResponse::Ack) => {}
+                Ok(IpcResponse::Snapshot(s)) => snapshot.set(s),
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_run_cmd = client.clone();
+    let trigger_run_project_cmd = move |(cwd, command): (String, String)| {
+        let c = client_run_cmd.clone();
+        spawn(async move {
+            match c
+                .call(IpcRequest::RunProjectCommand {
+                    cwd: std::path::PathBuf::from(cwd),
+                    command,
+                })
+                .await
+            {
                 Ok(IpcResponse::Snapshot(s)) => {
-                    status_banner.set(Some(
-                        "Project baru berhasil dibuat & otomatis terdaftar di Velox!".into(),
-                    ));
+                    status_banner.set(None);
                     snapshot.set(s);
                 }
+                Ok(_) => {}
+                Err(e) => status_banner.set(Some(e.to_string())),
+            }
+        });
+    };
+
+    let client_stop_cmd = client.clone();
+    let trigger_stop_project_cmd = move |_| {
+        let c = client_stop_cmd.clone();
+        spawn(async move {
+            if let Ok(IpcResponse::Snapshot(s)) = c.call(IpcRequest::StopProjectCommand).await {
+                snapshot.set(s);
+            }
+        });
+    };
+
+    let client_set_dev_cmd = client.clone();
+    let trigger_set_dev_cmd = move |(project_id, command): (String, String)| {
+        let c = client_set_dev_cmd.clone();
+        spawn(async move {
+            match c
+                .call(IpcRequest::SetProjectDevCommand {
+                    project_id,
+                    command,
+                })
+                .await
+            {
+                Ok(IpcResponse::Snapshot(s)) => snapshot.set(s),
                 Ok(_) => {}
                 Err(e) => status_banner.set(Some(e.to_string())),
             }
@@ -945,10 +990,15 @@ pub fn StudioAppHost(props: StudioAppProps) -> Element {
                         ProjectsView {
                             projects: snap.projects.clone(),
                             active_tunnels: snap.active_tunnels.clone(),
+                            recent_logs: snap.recent_logs.clone(),
+                            terminal_running: snap.terminal_running,
                             www_dir_display: snap.www_dir.display().to_string(),
                             hosts_synced: snap.hosts_synced,
                             on_add_project: trigger_add_project,
                             on_create_project: trigger_create_project,
+                            on_run_command: trigger_run_project_cmd,
+                            on_stop_command: trigger_stop_project_cmd,
+                            on_set_dev_command: trigger_set_dev_cmd,
                             on_start_tunnel: trigger_start_tunnel,
                             on_stop_tunnel: trigger_stop_tunnel,
                             on_scan_www: trigger_scan_www,
@@ -1079,6 +1129,7 @@ mod tests {
             hosts_synced: true,
             php_versions: Vec::new(),
             active_tunnels: std::collections::HashMap::new(),
+            terminal_running: false,
         }
     }
 
@@ -1276,10 +1327,15 @@ mod tests {
                 ProjectsView {
                     projects,
                     active_tunnels: std::collections::HashMap::new(),
+                    recent_logs: Vec::new(),
+                    terminal_running: false,
                     www_dir_display: "C:\\velox\\www".to_string(),
                     hosts_synced: false,
                     on_add_project: move |_| {},
                     on_create_project: move |_| {},
+                    on_run_command: move |_| {},
+                    on_stop_command: move |_| {},
+                    on_set_dev_command: move |_| {},
                     on_start_tunnel: move |_| {},
                     on_stop_tunnel: move |_| {},
                     on_scan_www: move |_| {},
